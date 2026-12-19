@@ -319,13 +319,19 @@ impl App {
     fn handle_message(&mut self, message: Message) {
         match message {
             Message::TrafficHead(head) => {
+                let head_id = head.id;
+                let selected_id = self.selected_traffic().map(|v| v.id);
                 if let Some(index) = self.traffics.iter().position(|v| v.id == head.id) {
                     self.traffics[index] = head;
-                    if self.selected_traffic_index == index && self.current_view == View::Details {
-                        self.update_current_traffic();
-                    }
                 } else {
                     self.traffics.push(head);
+                }
+                self.search();
+                if selected_id == Some(head_id)
+                    && self.selected_traffic().map(|v| v.id) == Some(head_id)
+                    && self.current_view == View::Details
+                {
+                    self.update_current_traffic();
                 }
             }
             Message::TrafficDetails(mut details) => {
@@ -421,8 +427,9 @@ impl App {
                         } else {
                             match self.current_view {
                                 View::Main => {
+                                    let len = self.filtered_traffics().len();
                                     self.selected_traffic_index =
-                                        next_idx(self.traffics.len(), self.selected_traffic_index);
+                                        next_idx(len, self.selected_traffic_index);
                                 }
                                 View::Details => {
                                     if let Some(size) = self.details_scroll_size
@@ -451,8 +458,9 @@ impl App {
                         } else {
                             match self.current_view {
                                 View::Main => {
+                                    let len = self.filtered_traffics().len();
                                     self.selected_traffic_index =
-                                        prev_idx(self.traffics.len(), self.selected_traffic_index);
+                                        prev_idx(len, self.selected_traffic_index);
                                 }
                                 View::Details => {
                                     if let Some(size) = self.details_scroll_size
@@ -476,7 +484,7 @@ impl App {
                             }
                             self.current_popup = None;
                         } else if self.current_view == View::Main
-                            && !self.filtered_traffics().is_empty()
+                            && self.selected_traffic().is_some()
                         {
                             self.current_view = View::Details;
                             self.update_current_traffic();
@@ -499,15 +507,17 @@ impl App {
                     }
                     KeyCode::Char('n') => {
                         if self.current_view == View::Details {
+                            let len = self.filtered_traffics().len();
                             self.selected_traffic_index =
-                                next_idx(self.traffics.len(), self.selected_traffic_index);
+                                next_idx(len, self.selected_traffic_index);
                             self.update_current_traffic();
                         }
                     }
                     KeyCode::Char('p') => {
                         if self.current_view == View::Details {
+                            let len = self.filtered_traffics().len();
                             self.selected_traffic_index =
-                                prev_idx(self.traffics.len(), self.selected_traffic_index);
+                                prev_idx(len, self.selected_traffic_index);
                             self.update_current_traffic();
                         }
                     }
