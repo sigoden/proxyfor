@@ -650,12 +650,13 @@ impl Server {
                     self.state
                         .add_websocket_message(id, &message, server_to_client)
                         .await;
-                    if let Err(err) = sink.send(message).await
-                        && !ignore_tungstenite_error(&err)
-                    {
-                        self.state
-                            .add_websocket_error(id, format!("Websocket close error: {err}"))
-                            .await
+                    if let Err(err) = sink.send(message).await {
+                        if !ignore_tungstenite_error(&err) {
+                            self.state
+                                .add_websocket_error(id, format!("Websocket close error: {err}"))
+                                .await;
+                        }
+                        break;
                     }
                 }
                 Err(err) => {
