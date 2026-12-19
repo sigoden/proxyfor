@@ -177,10 +177,7 @@ mod tests {
 
     #[test]
     fn test_parse_addr() {
-        assert_eq!(
-            parse_addr("8080"),
-            Some((IpAddr::from([0, 0, 0, 0]), 8080))
-        );
+        assert_eq!(parse_addr("8080"), Some((IpAddr::from([0, 0, 0, 0]), 8080)));
         assert_eq!(
             parse_addr("127.0.0.1"),
             Some((IpAddr::from([127, 0, 0, 1]), 8080))

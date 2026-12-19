@@ -1,3 +1,4 @@
+use crate::utils::create_private_file;
 use anyhow::{Context, Result, anyhow};
 use http::uri::Authority;
 use moka::future::Cache;
@@ -7,7 +8,6 @@ use rcgen::{
     Issuer, KeyPair, KeyUsagePurpose, SanType, string::Ia5String,
 };
 use rsa::{PrivateKey, pkcs8::EncodePrivateKey};
-use crate::utils::create_private_file;
 use std::{fs, io::Cursor, io::Write, path::Path, sync::Arc};
 use time::{Duration, OffsetDateTime};
 use tokio_rustls::rustls::{

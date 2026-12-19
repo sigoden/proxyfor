@@ -367,7 +367,10 @@ mod tests {
         assert_eq!(format_size(Some(0)), "0");
         assert_eq!(format_size(Some(1024)), "1kb");
         assert_eq!(format_size(Some(1024u64.pow(5))), "1024tb");
-        assert_eq!(format_size(Some(u64::MAX)), format!("{:.1}tb", u64::MAX as f64 / 1024f64.powi(4)));
+        assert_eq!(
+            format_size(Some(u64::MAX)),
+            format!("{:.1}tb", u64::MAX as f64 / 1024f64.powi(4))
+        );
     }
 
     #[test]

@@ -721,12 +721,7 @@ impl Server {
                 Ok(upgraded) => {
                     server
                         .clone()
-                        .handle_connect_upgraded(
-                            upgraded,
-                            authority,
-                            &mut traffic,
-                            traffic_done_tx,
-                        )
+                        .handle_connect_upgraded(upgraded, authority, &mut traffic, traffic_done_tx)
                         .await;
                 }
                 Err(err) => {
@@ -756,9 +751,7 @@ impl Server {
         let bytes_read = match upgraded.read_exact(&mut buffer).await {
             Ok(bytes_read) => bytes_read,
             Err(err) => {
-                traffic.add_error(format!(
-                    "Failed to read from upgraded connection: {err}"
-                ));
+                traffic.add_error(format!("Failed to read from upgraded connection: {err}"));
                 return;
             }
         };
@@ -995,9 +988,8 @@ pub enum PrintMode {
     Markdown,
 }
 
-type BodyWriteFuture = Pin<
-    Box<dyn Future<Output = (tokio::fs::File, Bytes, std::io::Result<()>)> + Send + Sync>,
->;
+type BodyWriteFuture =
+    Pin<Box<dyn Future<Output = (tokio::fs::File, Bytes, std::io::Result<()>)> + Send + Sync>>;
 
 pin_project! {
     pub struct BodyWrapper<B> {

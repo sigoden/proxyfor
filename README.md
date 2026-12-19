@@ -131,6 +131,29 @@ To decrypt HTTPS traffic, you must install `proxyfor`'s CA certificate on your d
 
 ![proxyfor.local](https://github.com/sigoden/proxyfor/assets/4012553/a5276872-8ab1-4794-9e97-ac7038ca5e4a)
 
+## Testing
+
+Run the Rust unit/integration tests and black-box e2e tests:
+
+```sh
+cargo test --all
+```
+
+Run the optional HTTPS e2e test (requires internet access):
+
+```sh
+cargo test --test e2e -- --ignored
+```
+
+Run the Playwright browser e2e tests for the WebUI (requires Chrome/Chromium and the `playwright` package):
+
+```sh
+cargo build
+node tests/e2e-webui.mjs
+```
+
+Set `CHROME_PATH` to use a specific browser executable, or `E2E_ALLOW_NETWORK=1` to load the real CDN assets instead of the local test stubs.
+
 ## License
 
 Copyright (c) 2024-∞ proxyfor-developers.
