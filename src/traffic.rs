@@ -1,14 +1,14 @@
 use crate::utils::*;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use http::{HeaderMap, StatusCode, Version};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     path::Path,
     sync::atomic::{self, AtomicUsize},
 };
-use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 static GLOBAL_ID: AtomicUsize = AtomicUsize::new(1);
 
@@ -601,12 +601,11 @@ fn har_res_cookies(headers: &Option<Headers>) -> Value {
                     if let Some(value) = cookie.domain() {
                         json_cookie["domain"] = value.into();
                     }
-                    if let Some(cookie::Expiration::DateTime(datetime)) = cookie.expires() {
-                        if let Ok(datetime) =
+                    if let Some(cookie::Expiration::DateTime(datetime)) = cookie.expires()
+                        && let Ok(datetime) =
                             datetime.format(&time::format_description::well_known::Rfc3339)
-                        {
-                            json_cookie["expires"] = datetime.into();
-                        }
+                    {
+                        json_cookie["expires"] = datetime.into();
                     }
                     if let Some(value) = cookie.http_only() {
                         json_cookie["httpOnly"] = value.into();

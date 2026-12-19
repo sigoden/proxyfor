@@ -1,35 +1,35 @@
 use crate::{
     cert::CertificateAuthority,
-    filter::{is_match_title, is_match_type, TitleFilter},
+    filter::{TitleFilter, is_match_title, is_match_type},
     rewind::Rewind,
     state::State,
-    traffic::{extract_mime, Traffic},
+    traffic::{Traffic, extract_mime},
     utils::*,
 };
 
-use anyhow::{anyhow, Context as _, Result};
+use anyhow::{Context as _, Result, anyhow};
 use bytes::Bytes;
-use futures_util::{stream, Sink, SinkExt, Stream, StreamExt, TryStreamExt};
+use futures_util::{Sink, SinkExt, Stream, StreamExt, TryStreamExt, stream};
 use http::{
+    HeaderValue,
     header::{
         CACHE_CONTROL, CONNECTION, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_LENGTH,
         CONTENT_TYPE, PROXY_AUTHORIZATION,
     },
     uri::{Authority, Scheme},
-    HeaderValue,
 };
-use http_body_util::{combinators::BoxBody, BodyExt, Full, StreamBody};
+use http_body_util::{BodyExt, Full, StreamBody, combinators::BoxBody};
 use hyper::{
+    Method, StatusCode, Uri,
     body::{Body, Frame, Incoming},
     header::HOST,
     service::service_fn,
     upgrade::Upgraded,
-    Method, StatusCode, Uri,
 };
 use hyper_rustls::HttpsConnectorBuilder;
 use hyper_tungstenite::WebSocketStream;
 use hyper_util::{
-    client::legacy::{connect::HttpConnector, Client},
+    client::legacy::{Client, connect::HttpConnector},
     rt::{TokioExecutor, TokioIo},
 };
 use pin_project_lite::pin_project;
@@ -319,16 +319,18 @@ impl Server {
         traffic.set_start_time();
         let builder = Client::builder(TokioExecutor::new());
         let proxy_res = if uri.starts_with("https://") {
-            builder
-                .build(
-                    HttpsConnectorBuilder::new()
-                        .with_webpki_roots()
-                        .https_only()
-                        .enable_all_versions()
-                        .build(),
-                )
-                .request(proxy_req)
-                .await
+            #[allow(deprecated)] // ring is used for portability across cross-compiled targets
+            let provider = tokio_rustls::rustls::crypto::ring::default_provider();
+            let connector =
+                match HttpsConnectorBuilder::new().with_provider_and_webpki_roots(provider) {
+                    Ok(connector) => connector.https_only().enable_all_versions().build(),
+                    Err(err) => {
+                        return self
+                            .internal_server_error(err, traffic, traffic_done_tx)
+                            .await;
+                    }
+                };
+            builder.build(connector).request(proxy_req).await
         } else {
             builder.build(HttpConnector::new()).request(proxy_req).await
         };
@@ -594,9 +596,9 @@ impl Server {
     async fn handle_websocket_message(
         &self,
         mut stream: impl Stream<Item = Result<tungstenite::Message, tungstenite::Error>>
-            + Unpin
-            + Send
-            + 'static,
+        + Unpin
+        + Send
+        + 'static,
         mut sink: impl Sink<tungstenite::Message, Error = tungstenite::Error> + Unpin + Send + 'static,
         id: usize,
         server_to_client: bool,
@@ -607,12 +609,12 @@ impl Server {
                     self.state
                         .add_websocket_message(id, &message, server_to_client)
                         .await;
-                    if let Err(err) = sink.send(message).await {
-                        if !ignore_tungstenite_error(&err) {
-                            self.state
-                                .add_websocket_error(id, format!("Websocket close error: {err}"))
-                                .await
-                        }
+                    if let Err(err) = sink.send(message).await
+                        && !ignore_tungstenite_error(&err)
+                    {
+                        self.state
+                            .add_websocket_error(id, format!("Websocket close error: {err}"))
+                            .await
                     }
                 }
                 Err(err) => {
@@ -625,12 +627,12 @@ impl Server {
                             .add_websocket_error(id, format!("Websocket message error: {err}"))
                             .await;
                     }
-                    if let Err(err) = sink.send(tungstenite::Message::Close(None)).await {
-                        if !ignore_tungstenite_error(&err) {
-                            self.state
-                                .add_websocket_error(id, format!("Websocket close error: {err}"))
-                                .await
-                        }
+                    if let Err(err) = sink.send(tungstenite::Message::Close(None)).await
+                        && !ignore_tungstenite_error(&err)
+                    {
+                        self.state
+                            .add_websocket_error(id, format!("Websocket close error: {err}"))
+                            .await
                     };
 
                     break;
@@ -709,13 +711,11 @@ impl Server {
                         if let Err(err) = self
                             .serve_connect_stream(stream, Scheme::HTTPS, authority, traffic_done_tx)
                             .await
-                        {
-                            if !err
+                            && !err
                                 .to_string()
                                 .starts_with("error shutting down connection")
-                            {
-                                traffic.add_error(format!("HTTPS connect error: {err}"));
-                            }
+                        {
+                            traffic.add_error(format!("HTTPS connect error: {err}"));
                         }
                     } else {
                         traffic.add_error(format!(
@@ -727,7 +727,7 @@ impl Server {
                             Ok(server) => server,
                             Err(err) => {
                                 traffic
-                                    .add_error(format! {"Failed to connect to {authority}: {err}"});
+                                    .add_error(format!("Failed to connect to {authority}: {err}"));
                                 return;
                             }
                         };
