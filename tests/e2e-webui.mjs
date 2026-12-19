@@ -311,7 +311,7 @@ async function startProxyfor(binary, port, homeDir) {
   const stdoutFd = fs.openSync(stdoutPath, 'w');
   const stderrFd = fs.openSync(stderrPath, 'w');
   const child = spawn(binary, ['-l', `127.0.0.1:${port}`, '--web'], {
-    env: { ...process.env, HOME: homeDir, USERPROFILE: homeDir },
+    env: { ...process.env, HOME: homeDir, USERPROFILE: homeDir, PROXYFOR_HOME: homeDir },
     stdio: ['ignore', stdoutFd, stderrFd],
   });
   fs.closeSync(stdoutFd);

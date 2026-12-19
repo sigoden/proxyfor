@@ -87,6 +87,7 @@ impl ProxyProcess {
         cmd.args(extra_args);
         cmd.env("HOME", &home.path);
         cmd.env("USERPROFILE", &home.path);
+        cmd.env("PROXYFOR_HOME", &home.path);
         cmd.env_remove("NO_PROXY");
         cmd.env_remove("HTTP_PROXY");
         cmd.env_remove("HTTPS_PROXY");
@@ -1101,6 +1102,7 @@ async fn test_cli_errors_and_dump_output() -> Result<()> {
         .args(["-l", "invalid"])
         .env("HOME", &home.path)
         .env("USERPROFILE", &home.path)
+        .env("PROXYFOR_HOME", &home.path)
         .output()?;
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1113,6 +1115,7 @@ async fn test_cli_errors_and_dump_output() -> Result<()> {
         .args(["-l", "127.0.0.1:0", "-f", "/[/"])
         .env("HOME", &home.path)
         .env("USERPROFILE", &home.path)
+        .env("PROXYFOR_HOME", &home.path)
         .output()?;
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
