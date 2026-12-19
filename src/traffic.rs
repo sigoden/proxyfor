@@ -216,7 +216,7 @@ impl Traffic {
                     _ => bail!("No {format} data"),
                 }
             }
-            "" => Ok((
+            "" | "json" => Ok((
                 serde_json::to_string_pretty(&self.json().await)?,
                 "application/json; charset=UTF-8",
             )),
