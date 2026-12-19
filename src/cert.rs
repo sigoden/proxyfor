@@ -155,12 +155,14 @@ impl CertificateAuthority {
         let not_before = OffsetDateTime::now_utc() - Duration::seconds(NOT_BEFORE_OFFSET);
         params.not_before = not_before;
         params.not_after = not_before + Duration::seconds(TTL_SECS);
-        params
-            .distinguished_name
-            .push(DnType::CommonName, authority.host());
-        params
-            .subject_alt_names
-            .push(SanType::DnsName(Ia5String::try_from(authority.host())?));
+        let host = authority.host();
+        params.distinguished_name.push(DnType::CommonName, host);
+        match host.parse::<std::net::IpAddr>() {
+            Ok(ip) => params.subject_alt_names.push(SanType::IpAddress(ip)),
+            Err(_) => params
+                .subject_alt_names
+                .push(SanType::DnsName(Ia5String::try_from(host)?)),
+        };
 
         let cert = params.signed_by(self.issuer.key(), &self.issuer)?;
         let cert_der = cert.der().clone();
