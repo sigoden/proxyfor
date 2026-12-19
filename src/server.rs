@@ -37,7 +37,7 @@ use serde::Serialize;
 use std::{
     fs::File,
     io::Write,
-    path::{Path, PathBuf},
+    path::PathBuf,
     pin::Pin,
     process,
     sync::{
@@ -299,13 +299,13 @@ impl Server {
             &self.title_filters,
             &format!("{method} {uri}"),
         ));
+        traffic.set_req_headers(req.headers());
 
         if method == Method::CONNECT {
             traffic.check_match(!self.title_filters.is_empty() || !self.mime_filters.is_empty());
+            traffic.set_start_time();
             return self.handle_connect(req, traffic, traffic_done_tx);
         }
-
-        traffic.set_req_headers(req.headers());
 
         if hyper_tungstenite::is_upgrade_request(&req) {
             let uri: Uri = uri.parse().expect("Invalid uri");
@@ -683,6 +683,14 @@ impl Server {
             Some(authority) => authority,
             None => {
                 *res.status_mut() = StatusCode::BAD_REQUEST;
+                traffic.add_error("Missing CONNECT authority".to_string());
+                traffic.set_end_time();
+                let server = self.clone();
+                tokio::spawn(async move {
+                    let gid = traffic.gid;
+                    server.state.add_traffic(traffic).await;
+                    server.state.done_traffic(gid, 0).await;
+                });
                 return Ok(res);
             }
         };
@@ -690,98 +698,109 @@ impl Server {
         let fut = async move {
             match hyper::upgrade::on(&mut req).await {
                 Ok(upgraded) => {
-                    let mut upgraded = TokioIo::new(upgraded);
-
-                    let mut buffer = [0; 4];
-                    let bytes_read = match upgraded.read_exact(&mut buffer).await {
-                        Ok(bytes_read) => bytes_read,
-                        Err(err) => {
-                            traffic.add_error(format!(
-                                "Failed to read from upgraded connection: {err}"
-                            ));
-                            return;
-                        }
-                    };
-
-                    let mut upgraded = Rewind::new_buffered(
-                        upgraded,
-                        bytes::Bytes::copy_from_slice(buffer[..bytes_read].as_ref()),
-                    );
-
-                    if buffer == *b"GET " {
-                        if let Err(err) = self
-                            .serve_connect_stream(
-                                upgraded,
-                                Scheme::HTTP,
-                                authority,
-                                traffic_done_tx,
-                            )
-                            .await
-                        {
-                            traffic.add_error(format!("Websocket connect error: {err}"));
-                        }
-                    } else if buffer[..2] == *b"\x16\x03" {
-                        let server_config = match self.ca.gen_server_config(&authority).await {
-                            Ok(server_config) => server_config,
-                            Err(err) => {
-                                traffic.add_error(format!("Failed to build server config: {err}"));
-                                return;
-                            }
-                        };
-
-                        let stream = match TlsAcceptor::from(server_config).accept(upgraded).await {
-                            Ok(stream) => stream,
-                            Err(err) => {
-                                traffic.add_error(format!(
-                                    "Failed to establish TLS Connection: {err}"
-                                ));
-                                return;
-                            }
-                        };
-
-                        if let Err(err) = self
-                            .serve_connect_stream(stream, Scheme::HTTPS, authority, traffic_done_tx)
-                            .await
-                            && !err
-                                .to_string()
-                                .starts_with("error shutting down connection")
-                        {
-                            traffic.add_error(format!("HTTPS connect error: {err}"));
-                        }
-                    } else {
-                        traffic.add_error(format!(
-                            "Unknown protocol, read '{:02X?}' from upgraded connection",
-                            &buffer[..bytes_read]
-                        ));
-
-                        let mut server = match TcpStream::connect(authority.as_str()).await {
-                            Ok(server) => server,
-                            Err(err) => {
-                                traffic
-                                    .add_error(format!("Failed to connect to {authority}: {err}"));
-                                return;
-                            }
-                        };
-
-                        if let Err(err) =
-                            tokio::io::copy_bidirectional(&mut upgraded, &mut server).await
-                        {
-                            traffic.add_error(format!(
-                                "Failed to tunnel unknown protocol to {}: {}",
-                                authority, err
-                            ));
-                        }
-                    }
+                    server
+                        .clone()
+                        .handle_connect_upgraded(
+                            upgraded,
+                            authority,
+                            &mut traffic,
+                            traffic_done_tx,
+                        )
+                        .await;
                 }
                 Err(err) => {
                     traffic.add_error(format!("Upgrade error: {err}"));
                 }
             };
+            traffic.set_end_time();
+            let gid = traffic.gid;
             server.state.add_traffic(traffic).await;
+            server.state.done_traffic(gid, 0).await;
         };
 
         tokio::spawn(fut);
         Ok(Response::default())
+    }
+
+    async fn handle_connect_upgraded(
+        self: Arc<Self>,
+        upgraded: hyper::upgrade::Upgraded,
+        authority: Authority,
+        traffic: &mut Traffic,
+        traffic_done_tx: TrafficDoneSender,
+    ) {
+        let mut upgraded = TokioIo::new(upgraded);
+
+        let mut buffer = [0; 4];
+        let bytes_read = match upgraded.read_exact(&mut buffer).await {
+            Ok(bytes_read) => bytes_read,
+            Err(err) => {
+                traffic.add_error(format!(
+                    "Failed to read from upgraded connection: {err}"
+                ));
+                return;
+            }
+        };
+
+        let mut upgraded = Rewind::new_buffered(
+            upgraded,
+            bytes::Bytes::copy_from_slice(buffer[..bytes_read].as_ref()),
+        );
+
+        if buffer == *b"GET " {
+            if let Err(err) = self
+                .serve_connect_stream(upgraded, Scheme::HTTP, authority, traffic_done_tx)
+                .await
+            {
+                traffic.add_error(format!("Websocket connect error: {err}"));
+            }
+        } else if buffer[..2] == *b"\x16\x03" {
+            let server_config = match self.ca.gen_server_config(&authority).await {
+                Ok(server_config) => server_config,
+                Err(err) => {
+                    traffic.add_error(format!("Failed to build server config: {err}"));
+                    return;
+                }
+            };
+
+            let stream = match TlsAcceptor::from(server_config).accept(upgraded).await {
+                Ok(stream) => stream,
+                Err(err) => {
+                    traffic.add_error(format!("Failed to establish TLS Connection: {err}"));
+                    return;
+                }
+            };
+
+            if let Err(err) = self
+                .serve_connect_stream(stream, Scheme::HTTPS, authority, traffic_done_tx)
+                .await
+                && !err
+                    .to_string()
+                    .starts_with("error shutting down connection")
+            {
+                traffic.add_error(format!("HTTPS connect error: {err}"));
+            }
+        } else {
+            traffic.add_error(format!(
+                "Unknown protocol, read '{:02X?}' from upgraded connection",
+                &buffer[..bytes_read]
+            ));
+
+            let mut server = match TcpStream::connect(authority.as_str()).await {
+                Ok(server) => server,
+                Err(err) => {
+                    traffic.add_error(format!("Failed to connect to {authority}: {err}"));
+                    return;
+                }
+            };
+
+            if let Err(err) = tokio::io::copy_bidirectional(&mut upgraded, &mut server).await {
+                traffic.add_error(format!(
+                    "Failed to tunnel unknown protocol to {}: {}",
+                    authority, err
+                ));
+            }
+        }
     }
 
     async fn serve_connect_stream<I>(

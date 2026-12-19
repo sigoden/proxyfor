@@ -289,6 +289,10 @@ impl Traffic {
         self.start_time = Some(OffsetDateTime::now_utc());
     }
 
+    pub(crate) fn set_end_time(&mut self) {
+        self.end_time = Some(OffsetDateTime::now_utc());
+    }
+
     pub(crate) async fn uncompress_res_file(&mut self) {
         let Some(path) = &self.res_body_file else {
             return;
