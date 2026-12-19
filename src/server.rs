@@ -35,8 +35,7 @@ use hyper_util::{
 use pin_project_lite::pin_project;
 use serde::Serialize;
 use std::{
-    fs::File,
-    io::Write,
+    future::Future,
     path::PathBuf,
     pin::Pin,
     process,
@@ -49,7 +48,7 @@ use std::{
 
 static SERVER_ID: AtomicUsize = AtomicUsize::new(1);
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::{mpsc, oneshot},
 };
@@ -951,7 +950,7 @@ impl Server {
         Ok(res)
     }
 
-    fn req_body_file(&self, traffic: &mut Traffic) -> Result<File> {
+    fn req_body_file(&self, traffic: &mut Traffic) -> Result<tokio::fs::File> {
         let mime = extract_mime(&traffic.req_headers);
         let ext_name = to_ext_name(mime);
         let path = self
@@ -964,10 +963,10 @@ impl Server {
             )
         })?;
         traffic.set_req_body_file(&path);
-        Ok(file)
+        Ok(tokio::fs::File::from_std(file))
     }
 
-    fn res_body_file(&self, traffic: &mut Traffic, encoding: &str) -> Result<File> {
+    fn res_body_file(&self, traffic: &mut Traffic, encoding: &str) -> Result<tokio::fs::File> {
         let mime = extract_mime(&traffic.res_headers);
         let ext = to_ext_name(mime);
         let encoding_ext = match ENCODING_EXTS.iter().find(|(v, _)| *v == encoding) {
@@ -984,7 +983,7 @@ impl Server {
             )
         })?;
         traffic.set_res_body_file(&path);
-        Ok(file)
+        Ok(tokio::fs::File::from_std(file))
     }
 }
 
@@ -996,11 +995,16 @@ pub enum PrintMode {
     Markdown,
 }
 
+type BodyWriteFuture = Pin<
+    Box<dyn Future<Output = (tokio::fs::File, Bytes, std::io::Result<()>)> + Send + Sync>,
+>;
+
 pin_project! {
     pub struct BodyWrapper<B> {
         #[pin]
         inner: B,
-        file: Option<File>,
+        file: Option<tokio::fs::File>,
+        write_future: Option<BodyWriteFuture>,
         traffic_done: Option<(usize, TrafficDoneSender)>,
         raw_size: u64,
     }
@@ -1016,12 +1020,13 @@ pin_project! {
 impl<B> BodyWrapper<B> {
     pub fn new(
         inner: B,
-        file: Option<File>,
+        file: Option<tokio::fs::File>,
         traffic_done: Option<(usize, TrafficDoneSender)>,
     ) -> Self {
         Self {
             inner,
             file,
+            write_future: None,
             traffic_done,
             raw_size: 0,
         }
@@ -1040,14 +1045,44 @@ where
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
         let mut this = self.project();
+        if let Some(fut) = this.write_future.as_mut() {
+            return match fut.as_mut().poll(cx) {
+                Poll::Ready((file, data, res)) => {
+                    *this.write_future = None;
+                    match res {
+                        Ok(()) => *this.file = Some(file),
+                        Err(err) => error!("Failed to write captured body: {err}"),
+                    }
+                    Poll::Ready(Some(Ok(Frame::data(data))))
+                }
+                Poll::Pending => Poll::Pending,
+            };
+        }
         match Pin::new(&mut this.inner).poll_frame(cx) {
             Poll::Ready(Some(Ok(frame))) => match frame.into_data() {
                 Ok(data) => {
-                    if let Some(file) = this.file.as_mut() {
-                        let _ = file.write_all(&data);
-                    }
                     *this.raw_size += data.len() as u64;
-                    Poll::Ready(Some(Ok(Frame::data(data))))
+                    let Some(mut file) = this.file.take() else {
+                        return Poll::Ready(Some(Ok(Frame::data(data))));
+                    };
+                    let data_to_write = data.clone();
+                    let mut fut: BodyWriteFuture = Box::pin(async move {
+                        let res = file.write_all(&data_to_write).await;
+                        (file, data, res)
+                    });
+                    match fut.as_mut().poll(cx) {
+                        Poll::Ready((file, data, res)) => {
+                            match res {
+                                Ok(()) => *this.file = Some(file),
+                                Err(err) => error!("Failed to write captured body: {err}"),
+                            }
+                            Poll::Ready(Some(Ok(Frame::data(data))))
+                        }
+                        Poll::Pending => {
+                            *this.write_future = Some(fut);
+                            Poll::Pending
+                        }
+                    }
                 }
                 Err(e) => Poll::Ready(Some(Ok(e))),
             },
