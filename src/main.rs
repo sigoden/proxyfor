@@ -34,7 +34,7 @@ async fn main() -> Result<()> {
     let ca = setup_ca(&config_dir)?;
     let (ip, port) =
         parse_addr(&cli.listen).ok_or_else(|| anyhow!("Invalid addr '{}'", cli.listen))?;
-    let addr = format!("{}:{}", ip, port);
+    let addr = SocketAddr::new(ip, port).to_string();
     let reverse_proxy_url = cli.reverse_proxy_url.map(sanitize_reverse_proxy_url);
     let title_filters = parse_title_filters(&cli.filters)?;
     let mime_filters: Vec<String> = cli.mime_filters.iter().map(|v| v.to_lowercase()).collect();
@@ -64,10 +64,7 @@ async fn main() -> Result<()> {
     } else {
         eprintln!("HTTP(S) proxy listening at {addr}");
         if cli.web {
-            eprintln!(
-                "Web interface accessible at http://{}:{}{}/",
-                ip, port, WEB_PREFIX
-            );
+            eprintln!("Web interface accessible at http://{addr}{WEB_PREFIX}/");
         }
         shutdown_signal().await;
     }
@@ -144,16 +141,12 @@ fn ensure_config_dir() -> Result<PathBuf> {
 }
 
 fn parse_addr(value: &str) -> Option<(IpAddr, u16)> {
-    if let Ok(port) = value.parse() {
-        Some(("0.0.0.0".parse().unwrap(), port))
+    if let Ok(addr) = value.parse::<SocketAddr>() {
+        Some((addr.ip(), addr.port()))
+    } else if let Ok(port) = value.parse() {
+        Some((IpAddr::from([0, 0, 0, 0]), port))
     } else if let Ok(ip) = value.parse() {
         Some((ip, 8080))
-    } else if let Some((ip, port)) = value.rsplit_once(':') {
-        if let (Some(ip), Some(port)) = (ip.parse().ok(), port.parse().ok()) {
-            Some((ip, port))
-        } else {
-            None
-        }
     } else {
         None
     }
@@ -176,4 +169,31 @@ async fn shutdown_signal() {
     tokio::signal::ctrl_c()
         .await
         .expect("Failed to install CTRL+C signal handler")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_addr() {
+        assert_eq!(
+            parse_addr("8080"),
+            Some((IpAddr::from([0, 0, 0, 0]), 8080))
+        );
+        assert_eq!(
+            parse_addr("127.0.0.1"),
+            Some((IpAddr::from([127, 0, 0, 1]), 8080))
+        );
+        assert_eq!(
+            parse_addr("127.0.0.1:9000"),
+            Some((IpAddr::from([127, 0, 0, 1]), 9000))
+        );
+        assert_eq!(parse_addr("::1"), Some(("::1".parse().unwrap(), 8080)));
+        assert_eq!(
+            parse_addr("[::1]:9000"),
+            Some(("::1".parse().unwrap(), 9000))
+        );
+        assert_eq!(parse_addr("invalid"), None);
+    }
 }
