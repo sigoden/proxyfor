@@ -210,10 +210,30 @@ impl Server {
         let req_uri = req.uri().to_string();
         let method = req.method().clone();
 
-        let uri = if !req_uri.starts_with('/') || req_uri.starts_with(WEB_PREFIX) {
+        let uri = if req_uri.starts_with(WEB_PREFIX) {
             req_uri.clone()
         } else if let Some(base_url) = &self.reverse_proxy_url {
-            format!("{base_url}{req_uri}")
+            if method == Method::CONNECT {
+                let mut res = Response::default();
+                *res.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
+                set_res_body(&mut res, "CONNECT is not allowed in reverse proxy mode");
+                return Ok(res);
+            }
+            if req_uri.starts_with('/') {
+                format!("{base_url}{req_uri}")
+            } else if let Some(uri) = rewrite_reverse_proxy_uri(base_url, &req_uri) {
+                uri
+            } else {
+                let mut res = Response::default();
+                *res.status_mut() = StatusCode::FORBIDDEN;
+                set_res_body(
+                    &mut res,
+                    "Absolute-form requests must target the reverse proxy origin",
+                );
+                return Ok(res);
+            }
+        } else if !req_uri.starts_with('/') {
+            req_uri.clone()
         } else {
             let mut res = Response::default();
             *res.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
@@ -984,6 +1004,23 @@ where
             Poll::Pending => Poll::Pending,
         }
     }
+}
+
+fn rewrite_reverse_proxy_uri(base_url: &str, req_uri: &str) -> Option<String> {
+    let base = url::Url::parse(base_url).ok()?;
+    let req = url::Url::parse(req_uri).ok()?;
+    if req.scheme() != base.scheme()
+        || req.host_str() != base.host_str()
+        || req.port_or_known_default() != base.port_or_known_default()
+    {
+        return None;
+    }
+    let mut path = req.path().to_string();
+    if let Some(query) = req.query() {
+        path.push('?');
+        path.push_str(query);
+    }
+    Some(format!("{base_url}{path}"))
 }
 
 fn set_res_body<T: std::fmt::Display>(res: &mut Response, body: T) {
