@@ -1,5 +1,5 @@
 use crate::utils::create_private_file;
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use http::uri::Authority;
 use moka::future::Cache;
 use rand::{RngExt, rng};
@@ -8,11 +8,11 @@ use rcgen::{
     Issuer, KeyPair, KeyUsagePurpose, SanType, string::Ia5String,
 };
 use rsa::{PrivateKey, pkcs8::EncodePrivateKey};
-use std::{fs, io::Cursor, io::Write, path::Path, sync::Arc};
+use std::{fs, io::Write, path::Path, sync::Arc};
 use time::{Duration, OffsetDateTime};
 use tokio_rustls::rustls::{
     ServerConfig,
-    pki_types::{CertificateDer, PrivateKeyDer},
+    pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
 };
 
 const TTL_SECS: i64 = 365 * 24 * 60 * 60;
@@ -71,17 +71,8 @@ pub fn init_ca<T: AsRef<Path>>(
         (private_key, ca_data)
     };
 
-    let mut private_key_reader = Cursor::new(private_key.serialize_pem());
-    let private_key_der = rustls_pemfile::read_one(&mut private_key_reader)
-        .ok()
-        .flatten()
-        .and_then(|key| match key {
-            rustls_pemfile::Item::Pkcs1Key(key) => Some(PrivateKeyDer::Pkcs1(key)),
-            rustls_pemfile::Item::Pkcs8Key(key) => Some(PrivateKeyDer::Pkcs8(key)),
-            rustls_pemfile::Item::Sec1Key(key) => Some(PrivateKeyDer::Sec1(key)),
-            _ => None,
-        })
-        .ok_or_else(|| anyhow!("Invalid private key"))?;
+    let private_key_der = PrivateKeyDer::from_pem_slice(private_key.serialize_pem().as_bytes())
+        .with_context(|| "Invalid private key")?;
 
     let issuer = Issuer::from_ca_cert_pem(&ca_data, private_key).with_context(|| {
         format!(
