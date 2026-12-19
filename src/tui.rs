@@ -230,15 +230,18 @@ impl App {
                 return;
             };
             let (req_body, res_body) = traffic.bodies(false).await;
-            let _ = message_tx.send(Message::TrafficDetails(Box::new((
-                traffic, req_body, res_body,
-            ))));
+            let _ = message_tx.send(Message::TrafficDetails(
+                traffic_id,
+                Box::new((traffic, req_body, res_body)),
+            ));
 
             if let Some(websocket_id) = websocket_id
                 && let Some(subscribed_websocket) = state.subscribe_websocket(websocket_id).await
             {
-                let _ =
-                    message_tx.send(Message::SubscribedWebSocket(Box::new(subscribed_websocket)));
+                let _ = message_tx.send(Message::SubscribedWebSocket(
+                    traffic_id,
+                    Box::new(subscribed_websocket),
+                ));
             };
         });
         if self.details_tab_index == 2 && websocket_id.is_none() {
@@ -334,14 +337,23 @@ impl App {
                     self.update_current_traffic();
                 }
             }
-            Message::TrafficDetails(mut details) => {
+            Message::TrafficDetails(traffic_id, mut details) => {
+                if self.current_view != View::Details
+                    || self.selected_traffic().map(|v| v.id) != Some(traffic_id)
+                {
+                    return;
+                }
                 beautify(&mut details);
                 self.current_traffic = Some(details);
                 self.details_scroll_offset = 0;
                 self.details_scroll_size = None;
             }
-            Message::SubscribedWebSocket(subscribed_websocket) => {
-                self.current_websocket = Some(subscribed_websocket);
+            Message::SubscribedWebSocket(traffic_id, subscribed_websocket) => {
+                if self.current_view == View::Details
+                    && self.selected_traffic().map(|v| v.id) == Some(traffic_id)
+                {
+                    self.current_websocket = Some(subscribed_websocket);
+                }
             }
             Message::Error(error) => self.notify(&error, true),
             Message::Info(info) => self.notify(&info, false),
@@ -349,11 +361,13 @@ impl App {
     }
 
     fn handle_websocket_message(&mut self) {
-        let Some((messages, receiver)) = self.current_websocket.as_deref_mut() else {
+        let Some((websocket_id, messages, receiver)) = self.current_websocket.as_deref_mut() else {
             return;
         };
-        while let Ok((_, message)) = receiver.try_recv() {
-            messages.push(message);
+        while let Ok((id, message)) = receiver.try_recv() {
+            if id == *websocket_id {
+                messages.push(message);
+            }
         }
     }
 
@@ -686,7 +700,7 @@ impl App {
                 }
             },
             2 => {
-                if let Some((messages, _)) = self.current_websocket.as_deref() {
+                if let Some((_, messages, _)) = self.current_websocket.as_deref() {
                     for message in messages {
                         lines.extend(build_websocket_message_lines(message, width));
                     }
@@ -1022,8 +1036,8 @@ impl View {
 #[derive(Debug)]
 enum Message {
     TrafficHead(TrafficHead),
-    TrafficDetails(Box<TrafficDetails>),
-    SubscribedWebSocket(Box<SubscribedWebSocket>),
+    TrafficDetails(usize, Box<TrafficDetails>),
+    SubscribedWebSocket(usize, Box<SubscribedWebSocket>),
     Info(String),
     Error(String),
 }

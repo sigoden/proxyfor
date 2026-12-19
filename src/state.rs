@@ -198,11 +198,12 @@ impl State {
     pub async fn subscribe_websocket(&self, id: usize) -> Option<SubscribedWebSocket> {
         let websockets = self.websockets.lock().await;
         let messages = websockets.get(&id)?;
-        Some((messages.to_vec(), self.websockets_notifier.subscribe()))
+        Some((id, messages.to_vec(), self.websockets_notifier.subscribe()))
     }
 }
 
 pub type SubscribedWebSocket = (
+    usize,
     Vec<WebsocketMessage>,
     broadcast::Receiver<(usize, WebsocketMessage)>,
 );

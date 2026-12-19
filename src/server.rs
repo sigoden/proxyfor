@@ -470,7 +470,7 @@ impl Server {
             return Ok(());
         };
 
-        let Some((messages, receiver)) = self.state.subscribe_websocket(id).await else {
+        let Some((_, messages, receiver)) = self.state.subscribe_websocket(id).await else {
             *res.status_mut() = StatusCode::NOT_FOUND;
             set_res_body(res, "Not found websocket");
             return Ok(());
