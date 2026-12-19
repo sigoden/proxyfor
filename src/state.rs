@@ -75,6 +75,18 @@ impl State {
         self.traffics_notifier.subscribe()
     }
 
+    pub async fn list_heads_and_subscribe(
+        &self,
+    ) -> (Vec<TrafficHead>, broadcast::Receiver<TrafficHead>) {
+        let traffics = self.traffics.lock().await;
+        let receiver = self.traffics_notifier.subscribe();
+        let heads = traffics
+            .iter()
+            .map(|(id, traffic)| traffic.head(*id))
+            .collect();
+        (heads, receiver)
+    }
+
     pub async fn list_heads(&self) -> Vec<TrafficHead> {
         let traffics = self.traffics.lock().await;
         traffics

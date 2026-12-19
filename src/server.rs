@@ -415,10 +415,7 @@ impl Server {
     }
 
     async fn handle_subscribe_traffics(&self, res: &mut Response) -> Result<()> {
-        let (init_data, receiver) = (
-            self.state.list_heads().await,
-            self.state.subscribe_traffics(),
-        );
+        let (init_data, receiver) = self.state.list_heads_and_subscribe().await;
         let stream = BroadcastStream::new(receiver);
         let stream = stream
             .map_ok(|head| ndjson_frame(&head))
