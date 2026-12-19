@@ -521,6 +521,13 @@ impl Server {
         let mut req = {
             let (mut parts, _) = req.into_parts();
 
+            parts.headers.remove(PROXY_AUTHORIZATION);
+            parts.headers.remove("proxy-connection");
+            parts.headers.remove("keep-alive");
+            parts.headers.remove("te");
+            parts.headers.remove("trailer");
+            parts.headers.remove("transfer-encoding");
+
             parts.uri = {
                 let mut parts = uri.into_parts();
 
@@ -543,6 +550,12 @@ impl Server {
                     }
                 }
             };
+
+            if let Some(authority) = parts.uri.authority()
+                && let Ok(host) = HeaderValue::from_str(authority.as_str())
+            {
+                parts.headers.insert(HOST, host);
+            }
 
             hyper::Request::from_parts(parts, ())
         };
