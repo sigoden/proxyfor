@@ -29,7 +29,7 @@ use tokio_rustls::{
     TlsConnector,
     rustls::{
         ClientConfig, RootCertStore,
-        pki_types::{IpAddr as PkiIpAddr, ServerName},
+        pki_types::{CertificateDer, IpAddr as PkiIpAddr, ServerName, pem::PemObject},
     },
 };
 use tokio_tungstenite::tungstenite::Message;
@@ -376,8 +376,7 @@ async fn raw_http_request(addr: SocketAddr, request: &str) -> Result<String> {
 
 fn build_tls_connector(ca_pem: &str) -> Result<TlsConnector> {
     let mut roots = RootCertStore::empty();
-    let mut reader = std::io::Cursor::new(ca_pem.as_bytes());
-    for cert in rustls_pemfile::certs(&mut reader) {
+    for cert in CertificateDer::pem_slice_iter(ca_pem.as_bytes()) {
         roots.add(cert?)?;
     }
     #[allow(deprecated)] // ring is used for portability across cross-compiled targets

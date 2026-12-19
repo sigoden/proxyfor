@@ -32,7 +32,6 @@ pin-project-lite = "0.2.19"
 rand = "0.10.5"
 rcgen = { version = "0.14.12", default-features = false, features = ["x509-parser", "pem", "ring"] }
 rsa = "0.10.0"
-rustls-pemfile = "2.2.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 time = "0.3.55"
