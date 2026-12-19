@@ -6,7 +6,7 @@ use crate::{
 
 use anyhow::Result;
 use crossterm::{
-    event::{self, KeyCode, KeyModifiers},
+    event::{self, KeyCode, KeyEvent, KeyModifiers},
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
@@ -51,6 +51,11 @@ const EXPORT_ACTIONS: [(&str, &str); 3] = [
     ("Export all as HAR", "har"),
 ];
 
+const INPUT_KEYBINDINGS: &[(&str, &str)] = &[("↵", "Apply"), ("esc", "Cancel"), ("ctrl-c", "Quit")];
+
+const POPUP_KEYBINDINGS: &[(&str, &str)] =
+    &[("↑↓/jk", "Navigate"), ("↵", "Run"), ("esc/q", "Close")];
+
 pub async fn run(state: Arc<State>, addr: &str) -> Result<()> {
     let mut traffic_rx = state.subscribe_traffics();
     let (message_tx, message_rx) = mpsc::unbounded_channel();
@@ -87,6 +92,7 @@ struct App {
     details_tab_index: usize,
     details_scroll_offset: u16,
     details_scroll_size: Option<u16>,
+    details_page_height: Option<u16>,
     current_view: View,
     current_traffic: Option<Box<TrafficDetails>>,
     current_websocket: Option<Box<SubscribedWebSocket>>,
@@ -95,6 +101,7 @@ struct App {
     current_notifier: Option<Notifier>,
     input_mode: bool,
     search_input: Input,
+    search_backup: String,
     should_quit: bool,
     step: u64,
 }
@@ -111,6 +118,7 @@ impl App {
             details_tab_index: 0,
             details_scroll_offset: 0,
             details_scroll_size: None,
+            details_page_height: None,
             current_view: View::Main,
             current_traffic: None,
             current_websocket: None,
@@ -119,6 +127,7 @@ impl App {
             current_notifier: None,
             input_mode: false,
             search_input: Input::default(),
+            search_backup: String::new(),
             should_quit: false,
             step: 0,
         }
@@ -248,8 +257,7 @@ impl App {
             self.details_tab_index = 0;
         }
         self.current_websocket = None;
-        self.details_scroll_offset = 0;
-        self.details_scroll_size = None;
+        self.reset_details_scroll();
     }
 
     fn run_copy_command(&mut self, idx: usize) {
@@ -371,188 +379,293 @@ impl App {
         }
     }
 
+    fn reset_details_scroll(&mut self) {
+        self.details_scroll_offset = 0;
+        self.details_scroll_size = None;
+        self.details_page_height = None;
+    }
+
     fn handle_events(&mut self, timeout: Duration) -> Result<()> {
         if crossterm::event::poll(timeout)? {
-            let event = event::read()?;
-            if let event::Event::Key(key) = event {
-                if key.kind != event::KeyEventKind::Press {
-                    return Ok(());
-                }
-                if self.input_mode {
-                    match key.code {
-                        KeyCode::Esc => {
-                            self.input_mode = false;
-                            self.search_input.reset();
-                        }
-                        KeyCode::Enter => {
-                            self.input_mode = false;
-                        }
-                        _ => {
-                            self.search_input.handle_event(&event);
-                        }
-                    }
-                    self.search();
-                    return Ok(());
-                } else if self.current_confirm.is_some() {
-                    match key.code {
-                        KeyCode::Char('y') => {
-                            if let Some(Confirm::Quit) = self.current_confirm {
-                                self.should_quit = true;
-                            }
-                        }
-                        KeyCode::Esc | KeyCode::Char('n') => {
-                            self.current_confirm = None;
-                        }
-                        _ => {}
-                    }
-                    return Ok(());
-                }
-                match key.code {
-                    KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => {
-                        self.current_popup = None;
-                        self.current_confirm = Some(Confirm::Quit);
-                    }
-                    KeyCode::Esc | KeyCode::Char('q') => {
-                        if self.current_popup.is_some() {
-                            self.current_popup = None;
-                        } else {
-                            match self.current_view {
-                                View::Main => {
-                                    self.current_confirm = Some(Confirm::Quit);
-                                }
-                                View::Details => {
-                                    self.current_traffic = None;
-                                    self.current_websocket = None;
-                                    self.current_view = View::Main;
-                                }
-                            }
-                        }
-                    }
-                    KeyCode::Down | KeyCode::Char('j') => {
-                        if let Some(popup) = self.current_popup.as_mut() {
-                            match popup {
-                                Popup::Copy(idx) => {
-                                    *idx = next_idx(COPY_ACTIONS.len(), *idx);
-                                }
-                                Popup::Export(idx) => {
-                                    *idx = next_idx(EXPORT_ACTIONS.len(), *idx);
-                                }
-                            }
-                        } else {
-                            match self.current_view {
-                                View::Main => {
-                                    let len = self.filtered_traffics().len();
-                                    self.selected_traffic_index =
-                                        next_idx(len, self.selected_traffic_index);
-                                }
-                                View::Details => {
-                                    if let Some(size) = self.details_scroll_size
-                                        && size > 0
-                                    {
-                                        if self.details_scroll_offset == size {
-                                            self.details_scroll_offset = 0
-                                        } else {
-                                            self.details_scroll_offset += 1;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    KeyCode::Up | KeyCode::Char('k') => {
-                        if let Some(popup) = self.current_popup.as_mut() {
-                            match popup {
-                                Popup::Copy(idx) => {
-                                    *idx = prev_idx(COPY_ACTIONS.len(), *idx);
-                                }
-                                Popup::Export(idx) => {
-                                    *idx = prev_idx(EXPORT_ACTIONS.len(), *idx);
-                                }
-                            }
-                        } else {
-                            match self.current_view {
-                                View::Main => {
-                                    let len = self.filtered_traffics().len();
-                                    self.selected_traffic_index =
-                                        prev_idx(len, self.selected_traffic_index);
-                                }
-                                View::Details => {
-                                    if let Some(size) = self.details_scroll_size
-                                        && size > 0
-                                    {
-                                        if self.details_scroll_offset == 0 {
-                                            self.details_scroll_offset = size;
-                                        } else {
-                                            self.details_scroll_offset -= 1;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    KeyCode::Enter => {
-                        if let Some(popup) = &self.current_popup {
-                            match popup {
-                                Popup::Copy(idx) => self.run_copy_command(*idx),
-                                Popup::Export(idx) => self.run_export_command(*idx),
-                            }
-                            self.current_popup = None;
-                        } else if self.current_view == View::Main
-                            && self.selected_traffic().is_some()
-                        {
-                            self.current_view = View::Details;
-                            self.update_current_traffic();
-                        }
-                    }
-                    KeyCode::Tab => {
-                        if self.current_view == View::Details {
-                            if self.details_tab_index == 0 {
-                                self.details_tab_index = 1;
-                            } else if self.details_tab_index == 1
-                                && self.current_websocket.is_some()
-                            {
-                                self.details_tab_index = 2;
-                            } else {
-                                self.details_tab_index = 0;
-                            }
-                            self.details_scroll_offset = 0;
-                            self.details_scroll_size = None;
-                        }
-                    }
-                    KeyCode::Char('n') => {
-                        if self.current_view == View::Details {
-                            let len = self.filtered_traffics().len();
-                            self.selected_traffic_index =
-                                next_idx(len, self.selected_traffic_index);
-                            self.update_current_traffic();
-                        }
-                    }
-                    KeyCode::Char('p') => {
-                        if self.current_view == View::Details {
-                            let len = self.filtered_traffics().len();
-                            self.selected_traffic_index =
-                                prev_idx(len, self.selected_traffic_index);
-                            self.update_current_traffic();
-                        }
-                    }
-                    KeyCode::Char('c') => {
-                        if self.current_popup.is_none() && self.selected_traffic().is_some() {
-                            self.current_popup = Some(Popup::Copy(0));
-                        }
-                    }
-                    KeyCode::Char('e') => {
-                        if self.current_popup.is_none() && !self.traffics.is_empty() {
-                            self.current_popup = Some(Popup::Export(0));
-                        }
-                    }
-                    KeyCode::Char('/') if self.current_view == View::Main => {
-                        self.input_mode = true;
-                    }
-                    _ => {}
-                }
-            }
+            self.handle_event(event::read()?);
         }
         Ok(())
+    }
+
+    fn handle_event(&mut self, event: event::Event) {
+        let event::Event::Key(key) = &event else {
+            return;
+        };
+        if key.kind != event::KeyEventKind::Press {
+            return;
+        }
+        if is_ctrl_c(key) {
+            self.handle_ctrl_c();
+            return;
+        }
+        if self.input_mode {
+            self.handle_input_key(&event);
+        } else if self.current_confirm.is_some() {
+            self.handle_confirm_key(key);
+        } else if self.current_popup.is_some() {
+            self.handle_popup_key(key);
+        } else {
+            self.handle_view_key(key);
+        }
+    }
+
+    fn handle_ctrl_c(&mut self) {
+        if let Some(Confirm::Quit) = self.current_confirm {
+            self.current_confirm = None;
+            self.should_quit = true;
+            return;
+        }
+        if self.input_mode {
+            self.cancel_input_mode();
+        }
+        self.current_popup = None;
+        self.current_confirm = Some(Confirm::Quit);
+    }
+
+    fn enter_input_mode(&mut self) {
+        self.search_backup = self.search_input.value().to_string();
+        self.input_mode = true;
+    }
+
+    fn cancel_input_mode(&mut self) {
+        if !self.input_mode {
+            return;
+        }
+        self.input_mode = false;
+        self.search_input = Input::new(std::mem::take(&mut self.search_backup));
+        self.search();
+    }
+
+    fn apply_input_mode(&mut self) {
+        self.input_mode = false;
+        self.search_backup.clear();
+        self.search();
+    }
+
+    fn handle_input_key(&mut self, event: &event::Event) {
+        let event::Event::Key(key) = event else {
+            return;
+        };
+        match key.code {
+            KeyCode::Esc => {
+                self.cancel_input_mode();
+                return;
+            }
+            KeyCode::Enter => {
+                self.apply_input_mode();
+                return;
+            }
+            _ => {
+                self.search_input.handle_event(event);
+            }
+        }
+        self.search();
+    }
+
+    fn handle_confirm_key(&mut self, key: &KeyEvent) {
+        if is_char_ci(key, 'y') {
+            if let Some(Confirm::Quit) = self.current_confirm {
+                self.current_confirm = None;
+                self.should_quit = true;
+            }
+        } else if is_char_ci(key, 'n')
+            || is_plain_char(key, 'q')
+            || matches!(key.code, KeyCode::Esc | KeyCode::Enter)
+        {
+            self.current_confirm = None;
+        }
+    }
+
+    fn handle_popup_key(&mut self, key: &KeyEvent) {
+        match key.code {
+            KeyCode::Down => self.move_popup_selection(true),
+            KeyCode::Up => self.move_popup_selection(false),
+            KeyCode::Enter => self.run_popup_action(),
+            KeyCode::Esc => self.current_popup = None,
+            KeyCode::Char('j') if is_plain_char(key, 'j') => self.move_popup_selection(true),
+            KeyCode::Char('k') if is_plain_char(key, 'k') => self.move_popup_selection(false),
+            KeyCode::Char('q') if is_plain_char(key, 'q') => self.current_popup = None,
+            _ => {}
+        }
+    }
+
+    fn move_popup_selection(&mut self, forward: bool) {
+        match self.current_popup.as_mut() {
+            Some(Popup::Copy(idx)) => {
+                *idx = if forward {
+                    next_idx(COPY_ACTIONS.len(), *idx)
+                } else {
+                    prev_idx(COPY_ACTIONS.len(), *idx)
+                };
+            }
+            Some(Popup::Export(idx)) => {
+                *idx = if forward {
+                    next_idx(EXPORT_ACTIONS.len(), *idx)
+                } else {
+                    prev_idx(EXPORT_ACTIONS.len(), *idx)
+                };
+            }
+            None => {}
+        }
+    }
+
+    fn run_popup_action(&mut self) {
+        let Some(popup) = self.current_popup.take() else {
+            return;
+        };
+        match popup {
+            Popup::Copy(idx) => self.run_copy_command(idx),
+            Popup::Export(idx) => self.run_export_command(idx),
+        }
+    }
+
+    fn handle_view_key(&mut self, key: &KeyEvent) {
+        match key.code {
+            KeyCode::Esc => self.leave_view_or_quit(),
+            KeyCode::Down => self.handle_down(),
+            KeyCode::Up => self.handle_up(),
+            KeyCode::Enter => self.handle_enter(),
+            KeyCode::Tab if self.current_view == View::Details => {
+                self.switch_details_tab(false);
+            }
+            KeyCode::BackTab if self.current_view == View::Details => {
+                self.switch_details_tab(true);
+            }
+            KeyCode::PageDown if self.current_view == View::Details => {
+                self.page_details_scroll(true);
+            }
+            KeyCode::PageUp if self.current_view == View::Details => {
+                self.page_details_scroll(false);
+            }
+            KeyCode::Home if self.current_view == View::Details => {
+                self.scroll_details_to(0);
+            }
+            KeyCode::End if self.current_view == View::Details => {
+                self.scroll_details_to(u16::MAX);
+            }
+            KeyCode::Char('j') if is_plain_char(key, 'j') => self.handle_down(),
+            KeyCode::Char('k') if is_plain_char(key, 'k') => self.handle_up(),
+            KeyCode::Char('q') if is_plain_char(key, 'q') => self.leave_view_or_quit(),
+            KeyCode::Char('n') if is_plain_char(key, 'n') && self.current_view == View::Details => {
+                self.select_relative_traffic(true);
+            }
+            KeyCode::Char('p') if is_plain_char(key, 'p') && self.current_view == View::Details => {
+                self.select_relative_traffic(false);
+            }
+            KeyCode::Char('c') if is_plain_char(key, 'c') => {
+                if self.selected_traffic().is_some() {
+                    self.current_popup = Some(Popup::Copy(0));
+                }
+            }
+            KeyCode::Char('e') if is_plain_char(key, 'e') => {
+                if !self.traffics.is_empty() {
+                    self.current_popup = Some(Popup::Export(0));
+                }
+            }
+            KeyCode::Char('/') if is_plain_char(key, '/') && self.current_view == View::Main => {
+                self.enter_input_mode();
+            }
+            _ => {}
+        }
+    }
+
+    fn leave_view_or_quit(&mut self) {
+        match self.current_view {
+            View::Main => self.current_confirm = Some(Confirm::Quit),
+            View::Details => {
+                self.current_traffic = None;
+                self.current_websocket = None;
+                self.current_view = View::Main;
+                self.details_tab_index = 0;
+                self.reset_details_scroll();
+            }
+        }
+    }
+
+    fn handle_down(&mut self) {
+        match self.current_view {
+            View::Main => {
+                let len = self.filtered_traffics().len();
+                self.selected_traffic_index = next_idx(len, self.selected_traffic_index);
+            }
+            View::Details => self.scroll_details(1),
+        }
+    }
+
+    fn handle_up(&mut self) {
+        match self.current_view {
+            View::Main => {
+                let len = self.filtered_traffics().len();
+                self.selected_traffic_index = prev_idx(len, self.selected_traffic_index);
+            }
+            View::Details => self.scroll_details(-1),
+        }
+    }
+
+    fn handle_enter(&mut self) {
+        if self.current_view == View::Main && self.selected_traffic().is_some() {
+            self.current_view = View::Details;
+            self.update_current_traffic();
+        }
+    }
+
+    fn select_relative_traffic(&mut self, forward: bool) {
+        let len = self.filtered_traffics().len();
+        self.selected_traffic_index = if forward {
+            next_idx(len, self.selected_traffic_index)
+        } else {
+            prev_idx(len, self.selected_traffic_index)
+        };
+        self.update_current_traffic();
+    }
+
+    fn details_tab_count(&self) -> usize {
+        if self
+            .selected_traffic()
+            .is_some_and(|head| head.websocket_id.is_some())
+        {
+            3
+        } else {
+            2
+        }
+    }
+
+    fn switch_details_tab(&mut self, backwards: bool) {
+        let count = self.details_tab_count();
+        if self.details_tab_index >= count {
+            self.details_tab_index = 0;
+        }
+        self.details_tab_index = if backwards {
+            (self.details_tab_index + count - 1) % count
+        } else {
+            (self.details_tab_index + 1) % count
+        };
+        self.reset_details_scroll();
+    }
+
+    fn scroll_details(&mut self, delta: i32) {
+        let Some(max) = self.details_scroll_size else {
+            return;
+        };
+        let offset = self.details_scroll_offset as i32 + delta;
+        self.details_scroll_offset = offset.clamp(0, max as i32) as u16;
+    }
+
+    fn page_details_scroll(&mut self, forward: bool) {
+        let page = self.details_page_height.unwrap_or(1).max(1) as i32;
+        self.scroll_details(if forward { page } else { -page });
+    }
+
+    fn scroll_details_to(&mut self, offset: u16) {
+        let Some(max) = self.details_scroll_size else {
+            return;
+        };
+        self.details_scroll_offset = offset.min(max);
     }
 
     fn draw(&mut self, frame: &mut Frame) {
@@ -722,6 +835,7 @@ impl App {
                 value
             }
         };
+        self.details_page_height = Some(area.height.saturating_sub(2).max(1));
         frame.render_widget(paragraph, area);
         if scroll_size > 0 {
             render_scrollbar(
@@ -736,10 +850,14 @@ impl App {
     fn render_footer(&self, frame: &mut Frame, area: Rect) {
         if let Some(confirm) = &self.current_confirm {
             self.render_confirm(frame, area, confirm);
+        } else if self.input_mode {
+            self.render_help_banner(frame, area, INPUT_KEYBINDINGS);
+        } else if self.current_popup.is_some() {
+            self.render_help_banner(frame, area, POPUP_KEYBINDINGS);
         } else if let Some(notifier) = &self.current_notifier {
             self.render_notifier(frame, area, notifier)
         } else {
-            self.render_help_banner(frame, area)
+            self.render_help_banner(frame, area, self.current_view.keybindings());
         }
     }
 
@@ -753,8 +871,7 @@ impl App {
         frame.render_widget(Paragraph::new(text), area);
     }
 
-    fn render_help_banner(&self, frame: &mut Frame, area: Rect) {
-        let keybindings = self.current_view.keybindings();
+    fn render_help_banner(&self, frame: &mut Frame, area: Rect, keybindings: &[(&str, &str)]) {
         let style = Style::default().dim();
         let spans = keybindings.iter().enumerate().flat_map(|(i, (key, desc))| {
             let sep: Span = if i == keybindings.len() - 1 {
@@ -781,9 +898,9 @@ impl App {
             text.into(),
             " (".into(),
             Span::raw("y").style(style),
-            "es,".into(),
+            "/".into(),
             Span::raw("n").style(style),
-            "o)?".into(),
+            ")?".into(),
         ]);
         frame.render_widget(Paragraph::new(line), area);
     }
@@ -1003,6 +1120,29 @@ fn build_horizontal_line(title: &'static str, width: usize) -> Line<'static> {
     ])
 }
 
+fn is_modified(key: &KeyEvent) -> bool {
+    key.modifiers.intersects(
+        KeyModifiers::CONTROL
+            | KeyModifiers::ALT
+            | KeyModifiers::SUPER
+            | KeyModifiers::HYPER
+            | KeyModifiers::META,
+    )
+}
+
+fn is_plain_char(key: &KeyEvent, expected: char) -> bool {
+    !is_modified(key) && matches!(key.code, KeyCode::Char(ch) if ch == expected)
+}
+
+fn is_char_ci(key: &KeyEvent, expected: char) -> bool {
+    !is_modified(key) && matches!(key.code, KeyCode::Char(ch) if ch.eq_ignore_ascii_case(&expected))
+}
+
+fn is_ctrl_c(key: &KeyEvent) -> bool {
+    key.modifiers.contains(KeyModifiers::CONTROL)
+        && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum View {
     Main,
@@ -1014,20 +1154,19 @@ impl View {
         match self {
             View::Main => &[
                 ("↵", "Select"),
-                ("⇅", "Navigate"),
+                ("↑↓/jk", "Navigate"),
                 ("/", "Search"),
                 ("c", "Copy"),
                 ("e", "Export"),
-                ("q", "Quit"),
+                ("q/esc", "Quit"),
             ],
             View::Details => &[
-                ("↹", "Switch"),
-                ("⇅", "Scroll"),
-                ("n", "Next"),
-                ("p", "Prev"),
-                ("c", "Copy"),
-                ("e", "Export"),
-                ("q", "Back"),
+                ("↹", "Tab"),
+                ("↑↓", "Scroll"),
+                ("PgUp/Dn", "Page"),
+                ("n/p", "Next/Prev"),
+                ("c/e", "Copy/Export"),
+                ("q/esc", "Back"),
             ],
         }
     }
@@ -1055,4 +1194,187 @@ enum Popup {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Confirm {
     Quit,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::PrintMode;
+
+    fn head(id: usize, uri: &str, websocket_id: Option<usize>) -> TrafficHead {
+        TrafficHead {
+            id,
+            method: "GET".into(),
+            uri: uri.into(),
+            status: Some(200),
+            size: Some(0),
+            time: Some(0),
+            mime: "text/plain".into(),
+            websocket_id,
+        }
+    }
+
+    fn test_app() -> App {
+        let state = Arc::new(State::new(PrintMode::Nothing));
+        let (message_tx, _) = mpsc::unbounded_channel();
+        App::new(state, "127.0.0.1:8080", message_tx)
+    }
+
+    fn press(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
+        app.handle_event(event::Event::Key(KeyEvent::new(code, modifiers)));
+    }
+
+    fn press_plain(app: &mut App, ch: char) {
+        press(app, KeyCode::Char(ch), KeyModifiers::NONE);
+    }
+
+    #[test]
+    fn plain_keys_ignore_modifiers() {
+        let mut app = test_app();
+        app.traffics = vec![head(1, "/one", None), head(2, "/two", None)];
+
+        press(&mut app, KeyCode::Char('e'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Char('c'), KeyModifiers::ALT);
+        assert!(app.current_popup.is_none());
+
+        app.current_view = View::Details;
+        press(&mut app, KeyCode::Char('n'), KeyModifiers::CONTROL);
+        assert_eq!(app.selected_traffic_index, 0);
+
+        press_plain(&mut app, 'e');
+        assert!(matches!(app.current_popup, Some(Popup::Export(0))));
+    }
+
+    #[test]
+    fn popup_is_modal() {
+        let mut app = test_app();
+        app.traffics = vec![head(1, "/one", Some(1)), head(2, "/two", None)];
+        app.current_view = View::Details;
+        app.details_tab_index = 1;
+        app.current_popup = Some(Popup::Copy(0));
+
+        press_plain(&mut app, 'n');
+        press(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        press_plain(&mut app, '/');
+        assert_eq!(app.selected_traffic_index, 0);
+        assert_eq!(app.details_tab_index, 1);
+        assert!(!app.input_mode);
+
+        press_plain(&mut app, 'j');
+        assert!(matches!(app.current_popup, Some(Popup::Copy(1))));
+
+        press_plain(&mut app, 'q');
+        assert!(app.current_popup.is_none());
+        assert!(app.current_confirm.is_none());
+
+        app.current_view = View::Main;
+        app.current_popup = Some(Popup::Copy(0));
+        press_plain(&mut app, '/');
+        assert!(!app.input_mode);
+        assert!(app.current_popup.is_some());
+    }
+
+    #[test]
+    fn ctrl_c_works_across_modes() {
+        let mut app = test_app();
+        app.input_mode = true;
+        app.search_input = Input::new("draft".into());
+        app.search_backup = "foo".into();
+
+        press(&mut app, KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(!app.input_mode);
+        assert_eq!(app.search_input.value(), "foo");
+        assert!(matches!(app.current_confirm, Some(Confirm::Quit)));
+        assert!(!app.should_quit);
+
+        press(&mut app, KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(app.current_confirm.is_none());
+        assert!(app.should_quit);
+    }
+
+    #[test]
+    fn confirm_accepts_common_keys() {
+        for (code, modifiers, should_quit) in [
+            (KeyCode::Char('y'), KeyModifiers::NONE, true),
+            (KeyCode::Char('Y'), KeyModifiers::SHIFT, true),
+            (KeyCode::Char('n'), KeyModifiers::NONE, false),
+            (KeyCode::Char('N'), KeyModifiers::SHIFT, false),
+            (KeyCode::Char('q'), KeyModifiers::NONE, false),
+            (KeyCode::Esc, KeyModifiers::NONE, false),
+            (KeyCode::Enter, KeyModifiers::NONE, false),
+        ] {
+            let mut app = test_app();
+            app.current_confirm = Some(Confirm::Quit);
+            press(&mut app, code, modifiers);
+            assert!(app.current_confirm.is_none());
+            assert_eq!(app.should_quit, should_quit);
+        }
+    }
+
+    #[test]
+    fn input_escape_restores_previous_search() {
+        let mut app = test_app();
+        app.traffics = vec![head(1, "/foo", None), head(2, "/bar", None)];
+        app.search_input = Input::new("foo".into());
+        app.search();
+        assert_eq!(app.filtered_traffics().len(), 1);
+
+        press_plain(&mut app, '/');
+        assert!(app.input_mode);
+        press_plain(&mut app, 'x');
+        assert_eq!(app.filtered_traffics().len(), 0);
+
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(!app.input_mode);
+        assert_eq!(app.search_input.value(), "foo");
+        assert_eq!(app.filtered_traffics().len(), 1);
+    }
+
+    #[test]
+    fn details_tabs_support_websocket_and_reverse() {
+        let mut app = test_app();
+        app.traffics = vec![head(1, "/ws", Some(1))];
+        app.current_view = View::Details;
+        app.details_tab_index = 1;
+
+        press(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(app.details_tab_index, 2);
+        press(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(app.details_tab_index, 0);
+        press(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
+        assert_eq!(app.details_tab_index, 2);
+
+        app.traffics = vec![head(1, "/http", None)];
+        app.details_tab_index = 1;
+        press(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(app.details_tab_index, 0);
+        press(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
+        assert_eq!(app.details_tab_index, 1);
+    }
+
+    #[test]
+    fn details_scroll_clamps_and_supports_paging() {
+        let mut app = test_app();
+        app.current_view = View::Details;
+        app.details_scroll_size = Some(5);
+        app.details_page_height = Some(2);
+
+        press(&mut app, KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(app.details_scroll_offset, 0);
+        press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(app.details_scroll_offset, 1);
+        press_plain(&mut app, 'k');
+        assert_eq!(app.details_scroll_offset, 0);
+
+        press(&mut app, KeyCode::End, KeyModifiers::NONE);
+        assert_eq!(app.details_scroll_offset, 5);
+        press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(app.details_scroll_offset, 5);
+        press(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
+        assert_eq!(app.details_scroll_offset, 3);
+        press(&mut app, KeyCode::PageDown, KeyModifiers::NONE);
+        assert_eq!(app.details_scroll_offset, 5);
+        press(&mut app, KeyCode::Home, KeyModifiers::NONE);
+        assert_eq!(app.details_scroll_offset, 0);
+    }
 }
