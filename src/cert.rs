@@ -7,7 +7,8 @@ use rcgen::{
     Issuer, KeyPair, KeyUsagePurpose, SanType, string::Ia5String,
 };
 use rsa::{PrivateKey, pkcs8::EncodePrivateKey};
-use std::{fs, io::Cursor, path::Path, sync::Arc};
+use crate::utils::create_private_file;
+use std::{fs, io::Cursor, io::Write, path::Path, sync::Arc};
 use time::{Duration, OffsetDateTime};
 use tokio_rustls::rustls::{
     ServerConfig,
@@ -29,16 +30,24 @@ pub fn init_ca<T: AsRef<Path>>(
         let ca_cert =
             gen_ca_cert(&private_key).with_context(|| "Failed to generate CA certificate")?;
         let ca_data = ca_cert.pem();
+        let mut private_key_writer = create_private_file(private_key_file).with_context(|| {
+            format!(
+                "Failed to save private key to '{}'",
+                private_key_file.display()
+            )
+        })?;
+        private_key_writer
+            .write_all(private_key.serialize_pem().as_bytes())
+            .with_context(|| {
+                format!(
+                    "Failed to save private key to '{}'",
+                    private_key_file.display()
+                )
+            })?;
         fs::write(ca_cert_file, &ca_data).with_context(|| {
             format!(
                 "Failed to save CA certificate to '{}'",
                 ca_cert_file.display()
-            )
-        })?;
-        fs::write(private_key_file, private_key.serialize_pem()).with_context(|| {
-            format!(
-                "Failed to save private key to '{}'",
-                private_key_file.display()
             )
         })?;
         (private_key, ca_data)

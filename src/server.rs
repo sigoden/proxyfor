@@ -37,12 +37,17 @@ use serde::Serialize;
 use std::{
     fs::File,
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     pin::Pin,
     process,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     task::{Context, Poll},
 };
+
+static SERVER_ID: AtomicUsize = AtomicUsize::new(1);
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite},
     net::{TcpListener, TcpStream},
@@ -108,7 +113,8 @@ impl ServerBuilder {
     }
 
     pub fn build(self) -> Arc<Server> {
-        let temp_dir = std::env::temp_dir().join(format!("proxyfor-{}", process::id()));
+        let server_id = SERVER_ID.fetch_add(1, Ordering::Relaxed);
+        let temp_dir = std::env::temp_dir().join(format!("proxyfor-{}-{server_id}", process::id()));
         info!(
             "reverse_proxy_url={:?}, title_filters={:?}, mime_filters={:?}, web={}, temp_dir={}",
             self.reverse_proxy_url,
@@ -142,7 +148,7 @@ pub struct Server {
 impl Server {
     pub async fn run(self: Arc<Self>, listener: TcpListener) -> Result<oneshot::Sender<()>> {
         info!("Starting HTTP(S) proxy server");
-        std::fs::create_dir_all(&self.temp_dir)
+        create_private_dir(&self.temp_dir)
             .with_context(|| format!("Failed to create temp dir '{}'", self.temp_dir.display()))?;
         let (stop_tx, stop_rx) = oneshot::channel();
         let (traffic_done_tx, mut traffic_done_rx) = mpsc::unbounded_channel();
@@ -175,6 +181,7 @@ impl Server {
                     }
                 }
             }
+            let _ = std::fs::remove_dir_all(&server_cloned.temp_dir);
         });
         tokio::spawn(async move {
             while let Some((gid, raw_size)) = traffic_done_rx.recv().await {
@@ -189,6 +196,10 @@ impl Server {
 
     pub fn state(&self) -> Arc<State> {
         self.state.clone()
+    }
+
+    pub fn cleanup_temp_dir(&self) {
+        let _ = std::fs::remove_dir_all(&self.temp_dir);
     }
 
     async fn handle(
@@ -874,7 +885,7 @@ impl Server {
         let path = self
             .temp_dir
             .join(format!("{:05}-req{ext_name}", traffic.gid));
-        let file = File::create(&path).with_context(|| {
+        let file = create_private_file(&path).with_context(|| {
             format!(
                 "Failed to create file '{}' to store request body",
                 path.display()
@@ -894,7 +905,7 @@ impl Server {
         let path = self
             .temp_dir
             .join(format!("{:05}-res{ext}{encoding_ext}", traffic.gid));
-        let file = File::create(&path).with_context(|| {
+        let file = create_private_file(&path).with_context(|| {
             format!(
                 "Failed to create file '{}' to store response body",
                 path.display()

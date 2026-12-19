@@ -51,7 +51,7 @@ impl State {
         };
 
         traffic.uncompress_res_file().await;
-        traffic.done_res_body(raw_size);
+        traffic.done_res_body(raw_size).await;
 
         let head = traffic.head(*id);
         let _ = self.traffics_notifier.send(head);

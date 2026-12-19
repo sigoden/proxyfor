@@ -56,7 +56,7 @@ async fn main() -> Result<()> {
         .print_mode(print_mode)
         .build();
     let state = server.state();
-    let stop_server = server.run(listener).await?;
+    let stop_server = server.clone().run(listener).await?;
     info!("HTTP(S) proxy listening at {addr}");
     if is_tui {
         let addr = addr.clone();
@@ -72,6 +72,7 @@ async fn main() -> Result<()> {
         shutdown_signal().await;
     }
     let _ = stop_server.send(());
+    server.cleanup_temp_dir();
     Ok(())
 }
 

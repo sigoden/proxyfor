@@ -304,9 +304,11 @@ impl Traffic {
         self.res_body_file = Some(new_path.to_string());
     }
 
-    pub(crate) fn done_res_body(&mut self, raw_size: u64) {
+    pub(crate) async fn done_res_body(&mut self, raw_size: u64) {
         if raw_size == 0 {
-            self.res_body_file = None;
+            if let Some(path) = self.res_body_file.take() {
+                let _ = tokio::fs::remove_file(path).await;
+            }
         }
         if self.error.is_none() {
             self.end_time = Some(OffsetDateTime::now_utc());
