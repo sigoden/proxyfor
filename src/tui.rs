@@ -605,7 +605,7 @@ impl App {
 
             traffics_len > area.height.saturating_sub(2) as usize
         } else {
-            let width = area.width - 4;
+            let width = area.width.saturating_sub(4);
             let rows = traffics.into_iter().map(|head| {
                 let title = format!("{} {}", head.method, head.uri);
                 let description = match head.status {

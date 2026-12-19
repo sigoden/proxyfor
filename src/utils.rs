@@ -8,7 +8,7 @@ use tokio::{
     fs::{self, File, OpenOptions},
     io::{AsyncRead, AsyncReadExt, BufReader, BufWriter},
 };
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 pub const ENCODING_EXTS: [(&str, &str); 4] = [
     ("deflate", ".enc.deflate"),
@@ -25,23 +25,49 @@ pub fn base64_encode(data: &[u8]) -> String {
 }
 
 pub fn ellipsis_tail(text: &str, width: u16) -> String {
-    let width = width as _;
-    let text_width = text.width();
-    if text_width > width {
-        format!("{}…", &text[..width - 1])
-    } else {
-        text.to_string()
+    let width = width as usize;
+    if text.width() <= width {
+        return text.to_string();
     }
+    if width == 0 {
+        return String::new();
+    }
+    let max_width = width - 1;
+    let mut result = String::new();
+    let mut current_width = 0;
+    for ch in text.chars() {
+        let ch_width = ch.width().unwrap_or(0);
+        if current_width + ch_width > max_width {
+            break;
+        }
+        result.push(ch);
+        current_width += ch_width;
+    }
+    result.push('…');
+    result
 }
 
 pub fn ellipsis_head(text: &str, width: u16) -> String {
-    let width = width as _;
-    let text_width = text.width();
-    if text_width > width {
-        format!("…{}", &text[text_width - width + 1..])
-    } else {
-        text.to_string()
+    let width = width as usize;
+    if text.width() <= width {
+        return text.to_string();
     }
+    if width == 0 {
+        return String::new();
+    }
+    let max_width = width - 1;
+    let mut chars = vec![];
+    let mut current_width = 0;
+    for ch in text.chars().rev() {
+        let ch_width = ch.width().unwrap_or(0);
+        if current_width + ch_width > max_width {
+            break;
+        }
+        chars.push(ch);
+        current_width += ch_width;
+    }
+    chars.reverse();
+    format!("…{}", chars.into_iter().collect::<String>())
 }
 
 pub fn format_size(bytes: Option<u64>) -> String {
@@ -291,6 +317,16 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_ellipsis() {
+        assert_eq!(ellipsis_tail("hello world", 6), "hello…");
+        assert_eq!(ellipsis_tail("中文测试", 5), "中文…");
+        assert_eq!(ellipsis_tail("中文测试", 0), "");
+        assert_eq!(ellipsis_head("hello world", 6), "…world");
+        assert_eq!(ellipsis_head("中文测试", 5), "…测试");
+        assert_eq!(ellipsis_head("中文测试", 0), "");
+    }
 
     #[test]
     fn test_md_lang() {
