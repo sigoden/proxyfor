@@ -127,7 +127,10 @@ fn setup_logger(config_dir: &Path) -> Result<()> {
 }
 
 fn ensure_config_dir() -> Result<PathBuf> {
-    let mut config_dir = dirs::home_dir().ok_or_else(|| anyhow!("No home dir"))?;
+    let mut config_dir = match std::env::var_os("PROXYFOR_HOME") {
+        Some(home) => PathBuf::from(home),
+        None => dirs::home_dir().ok_or_else(|| anyhow!("No home dir"))?,
+    };
     config_dir.push(".proxyfor");
     if !config_dir.exists() {
         fs::create_dir_all(&config_dir).map_err(|err| {
