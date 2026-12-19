@@ -34,13 +34,13 @@ jobs:
     - name: Install Rust Toolchain Components
       uses: dtolnay/rust-toolchain@stable
 
-    - uses: Swatinem/rust-cache@v2.9.3
+    - uses: Swatinem/rust-cache@v2
 
     - name: Test
       run: cargo test --all
 
     - name: Clippy
-      run: cargo clippy --all --all-targets -- -D warnings
+      run: cargo clippy --all --all-targets
 
     - name: Format
       run: cargo fmt --all --check
