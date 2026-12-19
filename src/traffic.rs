@@ -177,11 +177,13 @@ impl Traffic {
             ))
         }
         if let Some(body) = req_body {
-            let value = shell_words::quote(&body.value);
             if body.is_utf8() {
+                let value = shell_words::quote(&body.value);
                 output.push_str(&format!(" \\\n  -d {value}"));
             } else {
-                output.push_str(&format!(" \\\n  -t {value}"));
+                let value = format!("@{}", body.value);
+                let value = shell_words::quote(&value);
+                output.push_str(&format!(" \\\n  --data-binary {value}"));
             }
         }
         output
