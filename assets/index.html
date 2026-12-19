@@ -704,6 +704,16 @@
             });
         }
 
+        function escapeHtml(value) {
+            return String(value ?? "").replace(/[&<>"']/g, ch => ({
+                "&": "&amp;",
+                "<": "&lt;",
+                ">": "&gt;",
+                '"': "&quot;",
+                "'": "&#39;",
+            })[ch]);
+        }
+
         function handleFilterTraffics() {
             const $trs = $trafficTableBody.querySelectorAll("tr");
             for (const $tr of Array.from($trs)) {
@@ -765,13 +775,13 @@
                     }
                 }
                 const row = `
-            <tr class="${cls}" data-traffic-id="${head.id}" data-filter="${filterValue}">
-                <td class="col-uri">${head.uri}</td>
-                <td class="col-method">${head.method}</td>
-                <td class="col-status">${head.status || ""}</td>
-                <td class="col-type">${resourceType}</td>
-                <td class="col-size">${formatSize(head.size)}</td>
-                <td class="col-time">${formatTimeDelta(head.time)}</td>
+            <tr class="${cls}" data-traffic-id="${head.id}" data-filter="${escapeHtml(filterValue)}">
+                <td class="col-uri">${escapeHtml(head.uri)}</td>
+                <td class="col-method">${escapeHtml(head.method)}</td>
+                <td class="col-status">${escapeHtml(head.status || "")}</td>
+                <td class="col-type">${escapeHtml(resourceType)}</td>
+                <td class="col-size">${escapeHtml(formatSize(head.size))}</td>
+                <td class="col-time">${escapeHtml(formatTimeDelta(head.time))}</td>
             </tr>`;
                 $trafficTableBody.insertAdjacentHTML("beforeend", row);
             }
@@ -944,7 +954,7 @@
          */
         function tmplTrafficReq(traffic) {
             return [
-                `<div class="firstline">${traffic.method} ${traffic.uri} ${traffic.http_version || ""}</div>`,
+                `<div class="firstline">${escapeHtml(traffic.method)} ${escapeHtml(traffic.uri)} ${escapeHtml(traffic.http_version || "")}</div>`,
                 tmplHeaders(traffic.req_headers),
                 tmplBody(traffic.req_body, traffic.req_headers),
             ].join("");
@@ -955,7 +965,7 @@
          */
         function tmplTrafficRes(traffic) {
             return [
-                `<div class="firstline">${[traffic.http_version || "", traffic.status, STATUS_CODES[traffic.status]].join(" ")}</div>`,
+                `<div class="firstline">${escapeHtml([traffic.http_version || "", traffic.status, STATUS_CODES[traffic.status]].join(" "))}</div>`,
                 tmplHeaders(traffic.res_headers),
                 tmplBody(traffic.res_body, traffic.res_headers),
             ].join("");
@@ -966,7 +976,7 @@
          */
         function tmplHeaders(headers) {
             return (headers?.items || []).map(({ name, value }) =>
-                `<div class="header-line"><span class="header-key">${name}</span>:&nbsp;<span class="header-value">${value}</span></div>`
+                `<div class="header-line"><span class="header-key">${escapeHtml(name)}</span>:&nbsp;<span class="header-value">${escapeHtml(value)}</span></div>`
             ).join("");
         }
 
@@ -998,11 +1008,11 @@
                 if (
                     IMAGE_MIMES.includes(contentType)
                 ) {
-                    return `<div class="media-view"><img src="data:${contentType};base64,${value}" alt="image" style="max-width: 100%;"></div>`;
+                    return `<div class="media-view"><img src="data:${escapeHtml(contentType)};base64,${escapeHtml(value)}" alt="image" style="max-width: 100%;"></div>`;
                 } else if (AUDIO_MIMES.includes(contentType)) {
-                    return `<div class="media-view"><audio controls style="max-width: 100%;"><source src="data:${contentType};base64,${value}" type="${contentType}"></audio></div>`;
+                    return `<div class="media-view"><audio controls style="max-width: 100%;"><source src="data:${escapeHtml(contentType)};base64,${escapeHtml(value)}" type="${escapeHtml(contentType)}"></audio></div>`;
                 } else if (VIDEO_MIMES.includes(contentType)) {
-                    return `<div class="media-view"><video controls style="max-width: 100%;"><source src="data:${contentType};base64,${value}" type="${contentType}"></video></div>`;
+                    return `<div class="media-view"><video controls style="max-width: 100%;"><source src="data:${escapeHtml(contentType)};base64,${escapeHtml(value)}" type="${escapeHtml(contentType)}"></video></div>`;
                 } else {
                     let filename = "download.bin";
                     let disposition = getHeader(headers, "content-disposition")
@@ -1010,15 +1020,15 @@
                         filename = disposition.match(/filename="(.*?)"/)[1] || filename;
                     }
                     let downloadUrl = URL.createObjectURL(base64ToBlob(value, contentType || "application/octet-stream"));
-                    return `<div class="media-view"><a href="${downloadUrl}" download="${filename}">Download the binary data</a></div>`;
+                    return `<div class="media-view"><a href="${downloadUrl}" download="${escapeHtml(filename)}">Download the binary data</a></div>`;
                 }
             }
-            return `<div class="code-view"><pre><code>${value}</code></pre></div>`;
+            return `<div class="code-view"><pre><code>${escapeHtml(value)}</code></pre></div>`;
         }
 
         function tmplError(error) {
             if (!error) return "";
-            return `<div class="error-view">${error}</div>`;
+            return `<div class="error-view">${escapeHtml(error)}</div>`;
         }
 
         /**
@@ -1039,7 +1049,7 @@
             return `<div class="ws-msg">
                 <small>${arrow}<span class="ws-date">${date}</span></small>
                 <div class="code-view">
-                    <pre><code>${value}</code></pre>
+                    <pre><code>${escapeHtml(value)}</code></pre>
                 </div>
             </div>`;
         }
