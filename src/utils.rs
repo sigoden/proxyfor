@@ -110,7 +110,7 @@ pub fn format_size(bytes: Option<u64>) -> String {
         Some(bytes) => {
             let prefix = ["b", "kb", "mb", "gb", "tb"];
             let mut i = 0;
-            while i < prefix.len() && 1024u64.pow(i as u32 + 1) <= bytes {
+            while i + 1 < prefix.len() && 1024u64.pow(i as u32 + 1) <= bytes {
                 i += 1;
             }
             let precision = if bytes % 1024u64.pow(i as u32) == 0 {
@@ -360,6 +360,14 @@ mod tests {
         assert_eq!(ellipsis_head("hello world", 6), "…world");
         assert_eq!(ellipsis_head("中文测试", 5), "…测试");
         assert_eq!(ellipsis_head("中文测试", 0), "");
+    }
+
+    #[test]
+    fn test_format_size() {
+        assert_eq!(format_size(Some(0)), "0");
+        assert_eq!(format_size(Some(1024)), "1kb");
+        assert_eq!(format_size(Some(1024u64.pow(5))), "1024tb");
+        assert_eq!(format_size(Some(u64::MAX)), format!("{:.1}tb", u64::MAX as f64 / 1024f64.powi(4)));
     }
 
     #[test]
