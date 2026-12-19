@@ -619,18 +619,21 @@
                     let reader = res.body.getReader();
                     reader.read().then(function handleNdjson({ value, done }) {
                         if (done) {
-                            buf = buf.trim();
+                            buf += decoder.decode();
                         } else {
-                            let data = decoder.decode(value, { stream: true });
-                            buf += data;
+                            buf += decoder.decode(value, { stream: true });
                         }
                         let lines = buf.split("\n");
-                        for (let i = 0; i < lines.length - 1; i++) {
-                            const traffic = JSON.parse(lines[i]);
-                            handleTraffic(traffic);
+                        buf = done ? "" : lines.pop();
+                        for (const line of lines) {
+                            if (!line.trim()) continue;
+                            try {
+                                handleTraffic(JSON.parse(line));
+                            } catch { }
                         }
-                        buf = lines[lines.length - 1];
-                        return reader.read().then(handleNdjson);
+                        if (!done) {
+                            return reader.read().then(handleNdjson);
+                        }
                     });
                 })
                 .catch((err) => {
@@ -898,20 +901,21 @@
                     let reader = res.body.getReader();
                     reader.read().then(function handleNdjson({ value, done }) {
                         if (done) {
-                            buf = buf.trim();
+                            buf += decoder.decode();
                         } else {
-                            let data = decoder.decode(value, { stream: true });
-                            buf += data;
+                            buf += decoder.decode(value, { stream: true });
                         }
                         let lines = buf.split("\n");
-                        for (let i = 0; i < lines.length - 1; i++) {
+                        buf = done ? "" : lines.pop();
+                        for (const line of lines) {
+                            if (!line.trim()) continue;
                             try {
-                                const message = JSON.parse(lines[i]);
-                                handleNewWebsocketMessage(message);
+                                handleNewWebsocketMessage(JSON.parse(line));
                             } catch { }
                         }
-                        buf = lines[lines.length - 1];
-                        return reader.read().then(handleNdjson);
+                        if (!done) {
+                            return reader.read().then(handleNdjson);
+                        }
                     });
                 })
                 .catch((err) => {
