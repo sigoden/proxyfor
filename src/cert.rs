@@ -1,17 +1,17 @@
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use http::uri::Authority;
 use moka::future::Cache;
-use rand::{rngs::OsRng, thread_rng, Rng};
+use rand::{RngExt, rng};
 use rcgen::{
-    BasicConstraints, Certificate, CertificateParams, DnType, ExtendedKeyUsagePurpose, Ia5String,
-    IsCa, KeyPair, KeyUsagePurpose, SanType,
+    BasicConstraints, Certificate, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa,
+    Issuer, KeyPair, KeyUsagePurpose, SanType, string::Ia5String,
 };
-use rsa::{pkcs8::EncodePrivateKey, RsaPrivateKey};
+use rsa::{PrivateKey, pkcs8::EncodePrivateKey};
 use std::{fs, io::Cursor, path::Path, sync::Arc};
 use time::{Duration, OffsetDateTime};
 use tokio_rustls::rustls::{
-    pki_types::{CertificateDer, PrivateKeyDer},
     ServerConfig,
+    pki_types::{CertificateDer, PrivateKeyDer},
 };
 
 const TTL_SECS: i64 = 365 * 24 * 60 * 60;
@@ -24,11 +24,12 @@ pub fn init_ca<T: AsRef<Path>>(
 ) -> Result<CertificateAuthority> {
     let ca_cert_file = ca_cert_file.as_ref();
     let private_key_file = private_key_file.as_ref();
-    let (private_key, ca_cert, ca_data) = if !ca_cert_file.exists() {
+    let (private_key, ca_data) = if !ca_cert_file.exists() {
         let private_key = gen_private_key().with_context(|| "Failed to generate private key")?;
         let ca_cert =
             gen_ca_cert(&private_key).with_context(|| "Failed to generate CA certificate")?;
-        fs::write(ca_cert_file, ca_cert.pem()).with_context(|| {
+        let ca_data = ca_cert.pem();
+        fs::write(ca_cert_file, &ca_data).with_context(|| {
             format!(
                 "Failed to save CA certificate to '{}'",
                 ca_cert_file.display()
@@ -40,8 +41,7 @@ pub fn init_ca<T: AsRef<Path>>(
                 private_key_file.display()
             )
         })?;
-        let ca_data = ca_cert.pem();
-        (private_key, ca_cert, ca_data)
+        (private_key, ca_data)
     } else {
         let private_key_err = || {
             format!(
@@ -59,9 +59,7 @@ pub fn init_ca<T: AsRef<Path>>(
             )
         };
         let ca_data = fs::read_to_string(ca_cert_file).with_context(ca_err)?;
-        let ca_params = CertificateParams::from_ca_cert_pem(&ca_data).with_context(ca_err)?;
-        let ca_cert = ca_params.self_signed(&private_key).with_context(ca_err)?;
-        (private_key, ca_cert, ca_data)
+        (private_key, ca_data)
     };
 
     let mut private_key_reader = Cursor::new(private_key.serialize_pem());
@@ -76,30 +74,33 @@ pub fn init_ca<T: AsRef<Path>>(
         })
         .ok_or_else(|| anyhow!("Invalid private key"))?;
 
-    let ca = CertificateAuthority::new(private_key, private_key_der, ca_cert, ca_data, 1_000);
+    let issuer = Issuer::from_ca_cert_pem(&ca_data, private_key).with_context(|| {
+        format!(
+            "Failed to parse CA certificate at '{}'",
+            ca_cert_file.display()
+        )
+    })?;
+    let ca = CertificateAuthority::new(issuer, private_key_der, ca_data, 1_000);
     Ok(ca)
 }
 
 pub struct CertificateAuthority {
-    private_key: KeyPair,
+    issuer: Issuer<'static, KeyPair>,
     private_key_der: PrivateKeyDer<'static>,
-    ca_cert: Certificate,
     ca_data: String,
     cache: Cache<Authority, Arc<ServerConfig>>,
 }
 
 impl CertificateAuthority {
     pub fn new(
-        private_key: KeyPair,
+        issuer: Issuer<'static, KeyPair>,
         private_key_der: PrivateKeyDer<'static>,
-        ca_cert: Certificate,
         ca_data: String,
         cache_size: u64,
     ) -> Self {
         Self {
-            private_key,
+            issuer,
             private_key_der,
-            ca_cert,
             ca_data,
             cache: Cache::builder()
                 .max_capacity(cache_size)
@@ -119,7 +120,10 @@ impl CertificateAuthority {
 
         let certs = vec![self.gen_cert(authority)?];
 
-        let mut server_cfg = ServerConfig::builder()
+        #[allow(deprecated)] // ring is used for portability across cross-compiled targets
+        let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+        let mut server_cfg = ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
             .with_no_client_auth()
             .with_single_cert(certs, self.private_key_der.clone_key())?;
 
@@ -137,7 +141,7 @@ impl CertificateAuthority {
 
     pub fn gen_cert(&self, authority: &Authority) -> Result<CertificateDer<'static>> {
         let mut params = CertificateParams::default();
-        params.serial_number = Some(thread_rng().gen::<u64>().into());
+        params.serial_number = Some(rng().random::<u64>().into());
 
         let not_before = OffsetDateTime::now_utc() - Duration::seconds(NOT_BEFORE_OFFSET);
         params.not_before = not_before;
@@ -149,7 +153,7 @@ impl CertificateAuthority {
             .subject_alt_names
             .push(SanType::DnsName(Ia5String::try_from(authority.host())?));
 
-        let cert = params.signed_by(&self.private_key, &self.ca_cert, &self.private_key)?;
+        let cert = params.signed_by(self.issuer.key(), &self.issuer)?;
         let cert_der = cert.der().clone();
         Ok(cert_der)
     }
@@ -179,9 +183,9 @@ fn gen_ca_cert(key: &KeyPair) -> Result<Certificate> {
 }
 
 fn gen_private_key() -> Result<KeyPair> {
-    let mut rng = OsRng;
     let bits = 2048;
-    let private_key = RsaPrivateKey::new(&mut rng, bits)?;
+    let mut rng = rng();
+    let private_key = PrivateKey::new(&mut rng, bits)?;
     let private_key_der = private_key.to_pkcs8_der()?;
     let private_key = KeyPair::try_from(private_key_der.as_bytes())?;
     Ok(private_key)

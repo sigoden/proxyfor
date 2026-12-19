@@ -2,15 +2,15 @@
 extern crate log;
 
 use proxyfor::{
-    cert::{init_ca, CertificateAuthority},
+    cert::{CertificateAuthority, init_ca},
     filter::parse_title_filters,
     server::{PrintMode, ServerBuilder, WEB_PREFIX},
     tui,
 };
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use clap::Parser;
-use simplelog::{format_description, ConfigBuilder, LevelFilter, WriteLogger};
+use simplelog::{ConfigBuilder, LevelFilter, WriteLogger, format_description};
 use std::{
     fs,
     io::{self, IsTerminal},
@@ -27,6 +27,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     let config_dir = ensure_config_dir()?;
     setup_logger(&config_dir)?;
+    #[allow(deprecated)] // ring is used for portability across cross-compiled targets
     tokio_rustls::rustls::crypto::ring::default_provider()
         .install_default()
         .expect("Failed to install rustls crypto provider");
