@@ -298,7 +298,7 @@ pub fn to_ext_name(mime: &str) -> &str {
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => ".xlsx",
         "application/xml" | "text/xml" => ".xml",
         "application/vnd.mozilla.xul+xml" => ".xul",
-        "application/zip" | "x-zip-compressed" => ".zip",
+        "application/zip" | "application/x-zip-compressed" => ".zip",
         "video/3gpp" | "audio/3gpp" => ".3gp",
         "video/3gpp2" | "audio/3gpp2" => ".3g2",
         "application/x-7z-compressed" => ".7z",
