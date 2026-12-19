@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::{
     fs::{self, File, OpenOptions},
-    io::{AsyncRead, AsyncReadExt, BufReader, BufWriter},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader, BufWriter},
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -209,6 +209,7 @@ pub async fn uncompress_file(encoding: &str, source_path: &str, target_path: &st
     let mut writer = BufWriter::new(target_file);
 
     tokio::io::copy(&mut decoder, &mut writer).await?;
+    writer.flush().await?;
     fs::remove_file(source_path).await?;
 
     Ok(())

@@ -45,15 +45,25 @@ impl State {
     }
 
     pub async fn done_traffic(&self, gid: usize, raw_size: u64) {
-        let mut traffics = self.traffics.lock().await;
-        let Some((id, traffic)) = traffics.iter_mut().find(|(_, v)| v.gid == gid) else {
-            return;
+        let mut traffic = {
+            let traffics = self.traffics.lock().await;
+            let Some(traffic) = traffics.values().find(|v| v.gid == gid).cloned() else {
+                return;
+            };
+            traffic
         };
 
         traffic.uncompress_res_file().await;
         traffic.done_res_body(raw_size).await;
 
-        let head = traffic.head(*id);
+        let head = {
+            let mut traffics = self.traffics.lock().await;
+            let Some((id, stored)) = traffics.iter_mut().find(|(_, v)| v.gid == gid) else {
+                return;
+            };
+            *stored = traffic.clone();
+            stored.head(*id)
+        };
         let _ = self.traffics_notifier.send(head);
         match self.print_mode {
             PrintMode::Nothing => {}

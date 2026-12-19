@@ -296,7 +296,7 @@ impl Traffic {
     }
 
     pub(crate) async fn uncompress_res_file(&mut self) {
-        let Some(path) = &self.res_body_file else {
+        let Some(path) = self.res_body_file.clone() else {
             return;
         };
         let (new_path, encoding) = match ENCODING_EXTS
@@ -306,8 +306,12 @@ impl Traffic {
             Some(v) => v,
             None => return,
         };
-        let _ = uncompress_file(encoding, path, new_path).await;
-        self.res_body_file = Some(new_path.to_string());
+        match uncompress_file(encoding, &path, new_path).await {
+            Ok(()) => self.res_body_file = Some(new_path.to_string()),
+            Err(_) => {
+                let _ = tokio::fs::remove_file(new_path).await;
+            }
+        }
     }
 
     pub(crate) async fn done_res_body(&mut self, raw_size: u64) {
