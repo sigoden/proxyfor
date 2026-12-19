@@ -308,9 +308,20 @@ impl Server {
         }
 
         if hyper_tungstenite::is_upgrade_request(&req) {
-            let uri: Uri = uri.parse().expect("Invalid uri");
+            let uri: Uri = match uri.parse() {
+                Ok(uri) => uri,
+                Err(err) => {
+                    return self
+                        .internal_server_error(
+                            format!("Invalid uri, {err}"),
+                            traffic,
+                            traffic_done_tx,
+                        )
+                        .await;
+                }
+            };
             return self
-                .handle_upgrade_websocket(req, uri, traffic, traffic_done_tx.clone())
+                .handle_upgrade_websocket(req, uri, traffic, traffic_done_tx)
                 .await;
         }
 
@@ -824,22 +835,33 @@ impl Server {
     where
         I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let service = service_fn(|mut req| {
-            if req.version() == hyper::Version::HTTP_10 || req.version() == hyper::Version::HTTP_11
-            {
-                let (mut parts, body) = req.into_parts();
+        let service = service_fn(move |mut req| {
+            let server = self.clone();
+            let scheme = scheme.clone();
+            let authority = authority.clone();
+            let traffic_done_tx = traffic_done_tx.clone();
+            async move {
+                if req.version() == hyper::Version::HTTP_10
+                    || req.version() == hyper::Version::HTTP_11
+                {
+                    let (mut parts, body) = req.into_parts();
+                    let mut uri_parts = parts.uri.into_parts();
+                    uri_parts.scheme = Some(scheme);
+                    uri_parts.authority = Some(authority);
+                    match Uri::from_parts(uri_parts) {
+                        Ok(uri) => parts.uri = uri,
+                        Err(err) => {
+                            let mut res = Response::default();
+                            *res.status_mut() = StatusCode::BAD_REQUEST;
+                            set_res_body(&mut res, format!("Invalid uri, {err}"));
+                            return Ok(res);
+                        }
+                    }
+                    req = Request::from_parts(parts, body);
+                }
 
-                parts.uri = {
-                    let mut parts = parts.uri.into_parts();
-                    parts.scheme = Some(scheme.clone());
-                    parts.authority = Some(authority.clone());
-                    Uri::from_parts(parts).expect("Failed to build URI")
-                };
-
-                req = Request::from_parts(parts, body);
-            };
-
-            self.clone().handle(req, traffic_done_tx.clone())
+                server.handle(req, traffic_done_tx).await
+            }
         });
 
         hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
